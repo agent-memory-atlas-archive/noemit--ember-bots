@@ -44,6 +44,8 @@ function withMockWindow<T>(run: () => T): T {
   const previous = scope.window;
   const existing = typeof previous === 'object' && previous !== null ? (previous as Record<string, unknown>) : {};
   scope.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
     ...existing,
     ember: {
       piRequest: async () => ({ status: 200, json: { providers: [] } }),
@@ -108,16 +110,39 @@ describe('OnboardingWizard UX, Dialog containment, responsive layout & copy', ()
     // Radix FocusScope makes the dialog container focusable (tabindex="-1") and DialogDescription uses a span rather than a <p> so Welcome <p> font-size checks stay >= 16px.
     expect(html).toContain('tabindex="-1"');
     expect(html).toMatch(/<span class="sr-only" id="radix-[^"]+">/);
-    expect(html).toContain('Skip for now');
-    expect(html).toContain('1. Welcome to Ember');
-    expect(html).toContain('2. Choose an AI');
-    expect(html).toContain('3. Pick a workspace');
-    expect(html).toContain('4. Yours to use');
-    expect(html).toContain('What are Kilns?');
+    // Initial Welcome screen has no Back button, no Step X of Y header, and no Skip for now.
+    expect(html).not.toContain('Skip for now');
+    expect(html).not.toContain('Step 1 of');
+    expect(html).not.toContain('>Back<');
+    // Sidebar with steps is hidden on Welcome and Setup choice.
+    expect(html).not.toContain('aria-label="Setup steps"');
+    expect(html).toContain('data-testid="welcome-bots"');
+    expect(html).not.toContain('What are Kilns?');
+
+    const firstRunSetupHtml = renderWizard({ startAtWelcome: true, initialStepOverride: 'setup' });
+    expect(firstRunSetupHtml).not.toContain('Skip for now');
+
+    const setupHtml = renderWizard({ startAtWelcome: false, initialStepOverride: 'setup' });
+    expect(setupHtml).not.toContain('aria-label="Setup steps"');
+    expect(setupHtml).toContain('Skip for now');
+    expect(setupHtml.indexOf('Skip for now')).toBeLessThan(setupHtml.indexOf('data-testid="onboarding-next"'));
+    expect(setupHtml).toContain('How do you want to set up Ember Bots?');
+
+    const providersHtml = renderWizard({ startAtWelcome: false, initialStepOverride: 'providers' });
+    expect(providersHtml).toContain('aria-label="Setup steps"');
+    expect(providersHtml).toContain('1. Welcome to Ember Bots');
+    expect(providersHtml).toContain('2. Setup choice');
+    expect(providersHtml).toContain('3. Choose an AI provider');
+    expect(providersHtml).toContain('4. Choose a default model');
+    expect(providersHtml).toContain('5. Pick a workspace');
+    expect(providersHtml).toContain('6. Yours to use');
+    // Side steps show titles only, without subtitles.
+    expect(providersHtml).not.toContain('Say hello to your bots');
+    expect(providersHtml).not.toContain('Sign in or add an API key');
   });
 
   test('stacks step pills above content below 768px with tightened mobile padding instead of a 260px sidebar squeeze', () => {
-    const html = renderWizard({ startAtWelcome: true });
+    const html = renderWizard({ startAtWelcome: false, initialStepOverride: 'providers' });
 
     // Outer split stacks vertically on mobile and becomes two columns only from md (768px) upward.
     expect(html).toContain('flex min-h-0 flex-1 flex-col md:flex-row');
@@ -125,39 +150,88 @@ describe('OnboardingWizard UX, Dialog containment, responsive layout & copy', ()
     // Step list becomes a horizontal scrollable pill strip on mobile and a 240px/260px sidebar on md/lg.
     expect(html).toMatch(/<ol[^>]*w-full[^>]*overflow-x-auto[^>]*border-b[^>]*md:w-\[240px\][^>]*md:border-r[^>]*md:border-b-0[^>]*lg:w-\[260px\]/);
 
-    // Step summaries hide inside compact mobile pills and reappear on md+.
-    expect(html).toContain('hidden text-base leading-snug text-muted-foreground md:block');
+    // Side step list renders clean titles without subtitles.
+    expect(html).not.toContain('Choose a folder for your bots');
 
     // Scrollable step body tightens horizontal padding to px-4 on mobile (343px+ at 375px viewport) and md:px-8 on desktop.
     expect(html).toContain('min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7');
   });
 
-  test('Welcome distinguishes local setup from access to existing bots', () => {
-    const html = renderWizard({ startAtWelcome: true });
-    expect(html.match(/name="computer-role"/g)).toHaveLength(2);
-    expect(html).toContain('Set Ember up on this computer');
-    expect(html).toContain('Connect to Ember on another computer or container');
-    expect(html).toMatch(/no local model or API key/i);
-    expect(html).toContain('What are Kilns?');
+  test('Setup choice offers container (Safe, recommended), direct local (Some Risk), and remote options', () => {
+    const originalEmber = (globalThis as { window?: { ember?: unknown } }).window?.ember;
+    const htmlWithContainers = withMockWindow(() => {
+      const win = (globalThis as unknown as { window: { ember?: Record<string, unknown> } }).window;
+      win.ember = {
+        ...(win.ember ?? {}),
+        capabilities: { containerManagement: true },
+        createContainerKiln: async () => ({ ok: false, message: '' }),
+      };
+      return renderToStaticMarkup(
+        <OnboardingWizard
+          open
+          startAtWelcome={false}
+          initialStepOverride="setup"
+          state={baseState}
+          modelsByInstance={{ local: { models: [] } }}
+          instanceDefaults={{}}
+          localProblem={null}
+          instances={[openchamberInstance]}
+          endpoints={[endpoint]}
+          onDismiss={() => {}}
+          onRetryLocal={async () => {}}
+          onRefreshInstances={() => {}}
+          onRefreshModels={() => {}}
+          onChange={async () => ({ ok: true })}
+          onStartAgent={async () => {}}
+        />
+      );
+    });
+    if ((globalThis as { window?: { ember?: unknown } }).window) {
+      (globalThis as { window?: { ember?: unknown } }).window!.ember = originalEmber;
+    }
+
+    expect(htmlWithContainers).toContain('How do you want to set up Ember Bots?');
+    expect(htmlWithContainers.match(/name="computer-role"/g)).toHaveLength(3);
+    expect(htmlWithContainers).toContain('Work in a container on this computer.');
+    expect(htmlWithContainers).toContain('>Safe<');
+    expect(htmlWithContainers).toContain('Work directly on this computer.');
+    expect(htmlWithContainers).toContain('>Some Risk<');
+    expect(htmlWithContainers).toContain('Connect to Ember Bots on another computer.');
+    expect(htmlWithContainers).toContain('>Advanced<');
+    expect(htmlWithContainers).toContain('data-testid="setup-role-explanation"');
+    expect(htmlWithContainers).toContain('Recommended for new users — we’ll set everything up for you.');
+    expect(htmlWithContainers).toContain('isolated sandbox');
+    expect(htmlWithContainers.indexOf('data-testid="setup-role-explanation"')).toBeGreaterThan(
+      htmlWithContainers.indexOf('Connect to Ember Bots on another computer.')
+    );
+    expect(htmlWithContainers).toMatch(/<input type="radio"[^>]*name="computer-role"[^>]*checked=""/);
+    expect(htmlWithContainers).not.toContain('What are Kilns?');
+
+    // Without containerManagement capability, Setup choice falls back cleanly to 2 options and explains direct local risks.
+    const htmlWithoutContainers = renderWizard({ startAtWelcome: false, initialStepOverride: 'setup' });
+    expect(htmlWithoutContainers.match(/name="computer-role"/g)).toHaveLength(2);
+    expect(htmlWithoutContainers).toContain('Work directly on this computer.');
+    expect(htmlWithoutContainers).toContain('Connect to Ember Bots on another computer.');
+    expect(htmlWithoutContainers).toContain('Direct access to your computer, with real trade-offs.');
   });
 
-  test('styles #onboarding-default-model as the single default-model summary on Choose an AI', () => {
+  test('styles #onboarding-default-model as the single default-model summary on Choose a default model', () => {
     const defaults: Record<string, InstanceDefaults> = {
       local: { model: { providerID: 'anthropic', modelID: 'claude-sonnet-4-5' } },
       'pi:local': { model: { providerID: 'anthropic', modelID: 'claude-sonnet-4-5' } },
     };
 
-    const wizardHtml = renderWizard({
+    const modelHtml = renderWizard({
       startAtWelcome: false,
+      initialStepOverride: 'model',
       state: { ...baseState, targetInstanceId: 'local' },
       instances: [openchamberInstance, piInstance],
       instanceDefaults: defaults,
     });
 
-    expect(wizardHtml).toContain('Change model');
-    expect(wizardHtml).toContain('Add another provider');
-    // OnboardingWizard suppresses ProvidersSettings' duplicate "New chats default to ..." line.
-    expect(wizardHtml).not.toContain('New chats default to');
+    expect(modelHtml).toContain('Choose a default model');
+    expect(modelHtml).toContain('Change model');
+    expect(modelHtml).not.toContain('New chats default to');
 
     // Standalone Settings -> Providers keeps its default-model summary line intact.
     const settingsHtml = withMockWindow(() =>
@@ -188,7 +262,7 @@ describe('OnboardingWizard UX, Dialog containment, responsive layout & copy', ()
       models: [],
     });
     expect(connectionHtml).toContain('Local engine is not ready yet');
-    expect(connectionHtml).toContain('Ember’s local engine isn’t answering yet');
+    expect(connectionHtml).toContain('Ember Bots’ local engine isn’t answering yet');
     expect(connectionHtml).toContain('Retry');
 
     const providersHtml = renderWizard({
@@ -215,5 +289,30 @@ describe('OnboardingWizard UX, Dialog containment, responsive layout & copy', ()
     expect(firstAgentHtml).toContain('Where to run Kiln');
     expect(firstAgentHtml).toContain('Connect a Kiln first');
     expect(firstAgentHtml).not.toContain('>Continue<');
+  });
+
+  test('providers step disables Next with clear guidance until a provider is added and tested', () => {
+    const emptyProvidersHtml = renderWizard({
+      startAtWelcome: false,
+      initialStepOverride: 'providers',
+      models: [],
+    });
+    expect(emptyProvidersHtml).toContain('Please add a provider to continue.');
+    expect(emptyProvidersHtml).toMatch(/<button[^>]*disabled=""[^>]*data-testid="onboarding-next"/);
+
+    const untestedLocalModelHtml = renderWizard({
+      startAtWelcome: false,
+      initialStepOverride: 'providers',
+      models: [
+        {
+          id: 'llama3.2:3b',
+          name: 'llama3.2:3b',
+          providerID: 'ollama',
+          providerName: 'Ollama',
+        },
+      ],
+    });
+    expect(untestedLocalModelHtml).toContain('Please test a provider to continue.');
+    expect(untestedLocalModelHtml).toMatch(/<button[^>]*disabled=""[^>]*data-testid="onboarding-next"/);
   });
 });

@@ -61,7 +61,12 @@ export type ContainerExecResult = {
 export type ContainerCommandRunner = (
   file: string,
   args: string[],
-  options?: { timeoutMs?: number; cwd?: string; input?: string | Buffer }
+  options?: {
+    timeoutMs?: number;
+    cwd?: string;
+    input?: string | Buffer;
+    onLine?: (line: string) => void;
+  }
 ) => Promise<ContainerExecResult>;
 
 export const CONTAINER_NAME_RE = /^ember-kiln-[a-z0-9][a-z0-9-]{0,39}$/;
@@ -71,7 +76,16 @@ export const VOLUME_NAME_RE = /^ember-kiln-[a-z0-9][a-z0-9-]{0,39}-(data|workspa
 export const CONTAINER_IMAGE_RE = /^[a-z0-9][a-z0-9._/:@-]{0,199}$/i;
 export const KILN_CONTAINER_PORT = 3002;
 export const DEFAULT_CONTAINER_CPUS = 2;
-export const DEFAULT_CONTAINER_MEMORY_MB = 2048;
+export const DEFAULT_CONTAINER_MEMORY_MB = 4096;
+export const DEFAULT_CONTAINER_SHM_SIZE = '512m';
+export const PLAYWRIGHT_MCP_VERSION = '0.0.88';
+export const CONTAINER_IMAGE_REVISION = 'browser1';
+
+export const containerImageTag = (
+  preset: ContainerPreset,
+  versionTag: string,
+  archSuffix = ''
+): string => `ember-kiln-${preset}${archSuffix}:${versionTag}-${CONTAINER_IMAGE_REVISION}`;
 
 const MAX_EXEC_OUTPUT_BYTES = 10 * 1024 * 1024;
 
@@ -99,27 +113,57 @@ export const decodeProcessOutput = (raw: Buffer | string | null | undefined, may
   return raw.toString('utf8');
 };
 
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
 export const defaultContainerRunner: ContainerCommandRunner = (file, args, options = {}) =>
   new Promise((resolve) => {
     const maybeUtf16 = file.toLowerCase() === 'wsl.exe';
     const timeoutMs = options.timeoutMs ?? 60_000;
 
-    if (options.input !== undefined) {
+    if (options.input !== undefined || options.onLine !== undefined) {
       const child = spawn(file, args, {
         cwd: options.cwd,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let stdoutBytes = 0;
       let stderrBytes = 0;
+      let stdoutPartial = '';
+      let stderrPartial = '';
       let settled = false;
       let timedOut = false;
+
+      const emitChunkLines = (chunk: Buffer, isStderr: boolean) => {
+        if (!options.onLine) return;
+        const decoded = decodeProcessOutput(chunk, maybeUtf16);
+        const combined = (isStderr ? stderrPartial : stdoutPartial) + decoded;
+        const parts = combined.split(/\r\n|\n|\r/);
+        const remainder = parts.pop() ?? '';
+        if (isStderr) stderrPartial = remainder;
+        else stdoutPartial = remainder;
+        for (const raw of parts) {
+          const cleaned = raw.replace(ANSI_ESCAPE_RE, '').trim();
+          if (cleaned) options.onLine(cleaned);
+        }
+      };
+
+      const flushRemainders = () => {
+        if (!options.onLine) return;
+        for (const raw of [stdoutPartial, stderrPartial]) {
+          const cleaned = raw.replace(ANSI_ESCAPE_RE, '').trim();
+          if (cleaned) options.onLine(cleaned);
+        }
+        stdoutPartial = '';
+        stderrPartial = '';
+      };
 
       const finish = (result: ContainerExecResult) => {
         if (settled) return;
         settled = true;
+        flushRemainders();
         if (timer) clearTimeout(timer);
         resolve(result);
       };
@@ -143,13 +187,15 @@ export const defaultContainerRunner: ContainerCommandRunner = (file, args, optio
             }, timeoutMs)
           : null;
 
-      child.stdout.on('data', (chunk: Buffer) => {
+      child.stdout?.on('data', (chunk: Buffer) => {
+        emitChunkLines(chunk, false);
         if (stdoutBytes >= MAX_EXEC_OUTPUT_BYTES) return;
         const slice = chunk.subarray(0, MAX_EXEC_OUTPUT_BYTES - stdoutBytes);
         stdoutChunks.push(slice);
         stdoutBytes += slice.length;
       });
-      child.stderr.on('data', (chunk: Buffer) => {
+      child.stderr?.on('data', (chunk: Buffer) => {
+        emitChunkLines(chunk, true);
         if (stderrBytes >= MAX_EXEC_OUTPUT_BYTES) return;
         const slice = chunk.subarray(0, MAX_EXEC_OUTPUT_BYTES - stderrBytes);
         stderrChunks.push(slice);
@@ -172,10 +218,12 @@ export const defaultContainerRunner: ContainerCommandRunner = (file, args, optio
           ...(timedOut ? { errorCode: 'ETIMEDOUT' } : {}),
         });
       });
-      child.stdin.on('error', () => {
-        // Ignore broken pipe if container exits early; close handler reports the real failure.
-      });
-      child.stdin.end(options.input);
+      if (options.input !== undefined && child.stdin) {
+        child.stdin.on('error', () => {
+          // Ignore broken pipe if container exits early; close handler reports the real failure.
+        });
+        child.stdin.end(options.input);
+      }
       return;
     }
 
@@ -550,9 +598,31 @@ export DO_NOT_TRACK="1"
 export BUN_ENABLE_CRASH_REPORTING="0"
 export BUN_CRASH_REPORT_URL=""
 export NODE_USE_SYSTEM_CA="1"
+export PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
 
 mkdir -p /var/lib/kiln /var/lib/kiln/.config/gh /workspace
 chmod 700 /var/lib/kiln || true
+
+if [ ! -f /var/lib/kiln/mcp.json ] && [ -x /usr/local/bin/playwright-mcp ]; then
+  cat > /var/lib/kiln/mcp.json <<'EOF'
+{
+  "mcpServers": {
+    "playwright": {
+      "tool": "browser",
+      "command": "/usr/local/bin/playwright-mcp",
+      "args": [
+        "--headless",
+        "--browser",
+        "chromium",
+        "--no-sandbox",
+        "--user-data-dir",
+        "/var/lib/kiln/.playwright-profile"
+      ]
+    }
+  }
+}
+EOF
+fi
 
 if [ -f /var/lib/kiln/.config/gh/hosts.yml ] && command -v gh >/dev/null 2>&1; then
   gh auth setup-git >/dev/null 2>&1 || true
@@ -567,8 +637,9 @@ exec /usr/local/bin/tinder serve \\
 
 /**
  * Generate a clean Containerfile for either the Developer (coding + research/data analysis:
- * bun, uv, gh, python3, nodejs, jq, sqlite3, poppler-utils, pandoc, ripgrep, fd-find) or
- * Minimal preset. Runs Kiln as a non-root `kiln` user (UID 1000).
+ * Chromium + Playwright MCP, bun, uv, gh, python3, nodejs, jq, sqlite3, poppler-utils, pandoc,
+ * ripgrep, fd-find) or Minimal (Chromium + Playwright MCP + core CLI tools) preset.
+ * Runs Kiln as a non-root `kiln` user (UID 1000).
  */
 export const generateContainerfile = (
   preset: ContainerPreset,
@@ -585,8 +656,6 @@ export const generateContainerfile = (
           'gh',
           'git',
           'jq',
-          'nodejs',
-          'npm',
           'pandoc',
           'poppler-utils',
           'procps',
@@ -612,14 +681,25 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
       : '';
 
   return `# Generated by Ember (${preset} preset)
-FROM debian:bookworm-slim
+FROM node:22-bookworm-slim
 
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \\
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends ${basePackages.join(' ')} \\
  && rm -rf /var/lib/apt/lists/*
 ${devToolInstall}
-RUN useradd --home-dir /var/lib/kiln --no-create-home --uid 1000 --shell /bin/bash kiln \\
+# Install pinned Playwright MCP and its matching Chromium + system dependencies for non-root use
+RUN npm install --prefix /opt/playwright-mcp --no-audit --no-fund @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \\
+ && /opt/playwright-mcp/node_modules/.bin/playwright install --with-deps chromium \\
+ && ln -sf /opt/playwright-mcp/node_modules/.bin/playwright-mcp /usr/local/bin/playwright-mcp \\
+ && chmod -R a+rX /opt/playwright-mcp /opt/ms-playwright \\
+ && npm cache clean --force \\
+ && rm -rf /var/lib/apt/lists/* \\
+ && /usr/local/bin/playwright-mcp --version
+
+RUN userdel -r node \\
+ && useradd --home-dir /var/lib/kiln --no-create-home --uid 1000 --shell /bin/bash kiln \\
  && mkdir -p /var/lib/kiln /workspace \\
  && chown -R kiln:kiln /var/lib/kiln /workspace
 
@@ -640,6 +720,7 @@ ENV HOME=/var/lib/kiln \\
     BUN_ENABLE_CRASH_REPORTING=0 \\
     BUN_CRASH_REPORT_URL="" \\
     NODE_USE_SYSTEM_CA=1 \\
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \\
     PATH="/usr/local/bin:/var/lib/kiln/.local/bin:/usr/bin:/bin"
 
 EXPOSE ${KILN_CONTAINER_PORT}
@@ -835,6 +916,8 @@ export const runContainerCommand = (input: RunContainerArgsInput): ExecSpec => {
     args.push(
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges:true',
+      '--shm-size',
+      DEFAULT_CONTAINER_SHM_SIZE,
       '--cpus',
       String(cpus),
       '--memory',

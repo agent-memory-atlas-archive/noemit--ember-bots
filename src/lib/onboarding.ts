@@ -12,9 +12,9 @@ import { modelRefKey, type Instance, type ModelRef, type ModelOption, type PiEnd
  */
 
 /** The steps, in the order they are drawn when every one applies. */
-export type OnboardingStepId = 'welcome' | 'connection' | 'providers' | 'first-agent' | 'updates' | 'privacy';
+export type OnboardingStepId = 'welcome' | 'setup' | 'connection' | 'hosts' | 'providers' | 'model' | 'first-agent' | 'updates' | 'privacy';
 
-export type OnboardingSetupRole = 'local' | 'remote';
+export type OnboardingSetupRole = 'container' | 'local' | 'remote';
 
 export type OnboardingStep = {
   id: OnboardingStepId;
@@ -29,13 +29,41 @@ export type OnboardingStep = {
 };
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
-  { id: 'welcome', title: 'Welcome to Ember', summary: 'How you’ll use Ember here' },
-  { id: 'connection', title: 'Connect to Ember', summary: 'Use a computer or container where your bots run', blocking: true },
-  { id: 'providers', title: 'Choose an AI', summary: 'Sign in or add an API key' },
+  { id: 'welcome', title: 'Welcome to Ember Bots', summary: 'Say hello to your bots' },
+  { id: 'setup', title: 'Setup choice', summary: 'How you’ll set up Ember Bots' },
+  { id: 'connection', title: 'Connect to Ember Bots', summary: 'Use a computer or container where your bots run', blocking: true },
+  { id: 'hosts', title: 'Your computers', summary: 'Name your sandbox and local setup' },
+  { id: 'providers', title: 'Choose an AI provider', summary: 'Sign in or add an API key' },
+  { id: 'model', title: 'Choose a default model', summary: 'Pick the model new bots start with' },
   { id: 'first-agent', title: 'Pick a workspace', summary: 'Choose a folder for your bots' },
-  { id: 'updates', title: 'Update checks', summary: 'Choose whether Ember checks for updates' },
+  { id: 'updates', title: 'Update checks', summary: 'Choose whether Ember Bots checks for updates' },
   { id: 'privacy', title: 'Yours to use', summary: 'Privacy, people and support' },
 ];
+
+/** Top popular AI providers shown first during onboarding when none are configured yet. */
+export const POPULAR_PROVIDER_IDS = ['openai-codex', 'vercel-token-pass', 'anthropic', 'openai', 'google'] as const;
+
+export const selectPopularProviders = <T extends { id: string }>(catalog: readonly T[], count = 5): T[] => {
+  const byId = new Map(catalog.map((provider) => [provider.id, provider]));
+  const picked: T[] = [];
+  const seen = new Set<string>();
+  for (const id of POPULAR_PROVIDER_IDS) {
+    const match = byId.get(id);
+    if (match && !seen.has(match.id)) {
+      picked.push(match);
+      seen.add(match.id);
+    }
+    if (picked.length >= count) return picked;
+  }
+  for (const provider of catalog) {
+    if (!seen.has(provider.id)) {
+      picked.push(provider);
+      seen.add(provider.id);
+    }
+    if (picked.length >= count) break;
+  }
+  return picked;
+};
 
 /** What the wizard knows about the world when it decides what to show. */
 export type OnboardingState = {
@@ -87,12 +115,20 @@ export const stepsFor = (
 ): OnboardingStep[] =>
   ONBOARDING_STEPS.filter((step) => {
     if (step.id === 'updates' && !supportsUpdateChecks) return false;
-    if (step.id === 'connection') return role === 'remote' || !state.localReady;
-    if (step.id === 'providers' || step.id === 'first-agent') return role === 'local';
+    if (step.id === 'connection') return role === 'remote' || role === 'container' || !state.localReady;
+    if (step.id === 'hosts') return role === 'container';
+    if (step.id === 'providers' || step.id === 'model' || step.id === 'first-agent') return role !== 'remote';
     return true;
-  }).map(step => step.id === 'connection' && role === 'local'
-    ? { ...step, title: 'Check this computer', summary: 'Retry the included Kiln or connect elsewhere' }
-    : step);
+  }).map((step) => {
+    if (step.id !== 'connection') return step;
+    if (role === 'container') {
+      return { ...step, title: 'Set up a container', summary: 'Create a container for your bots' };
+    }
+    if (role === 'local') {
+      return { ...step, title: 'Check this computer', summary: 'Retry the included Kiln or connect elsewhere' };
+    }
+    return step;
+  });
 
 /** What a step reports about itself, shown as the tick in the list. */
 export type StepDone =
@@ -110,8 +146,11 @@ export type StepDone =
  */
 export const stepStates = (state: OnboardingState, problem?: string | null): Record<OnboardingStepId, StepDone> => ({
   welcome: { kind: 'done' },
+  setup: { kind: 'done' },
   connection: state.targetInstanceId ? { kind: 'done' } : problem ? { kind: 'failed', problem } : { kind: 'pending' },
+  hosts: { kind: 'pending' },
   providers: { kind: 'pending' },
+  model: { kind: 'pending' },
   'first-agent': { kind: 'pending' },
   updates: { kind: 'pending' },
   privacy: { kind: 'pending' },

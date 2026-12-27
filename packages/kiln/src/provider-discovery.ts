@@ -1,4 +1,5 @@
 import {
+  envApiKeyAuth,
   isModelType,
   type Api,
   type Credential,
@@ -1591,6 +1592,116 @@ export const vercelAIGatewayWithDiscovery = (): Provider<"anthropic-messages"> =
           name: trimmed(entry.name) ?? entry.id,
           api: "anthropic-messages",
           provider: "vercel-ai-gateway",
+          baseUrl,
+          reasoning,
+          input: imageInput ? ["text", "image"] : ["text"],
+          compat: { allowEmptySignature: true },
+          cost: vercelGatewayCost(entry.pricing),
+          contextWindow,
+          maxTokens,
+          ...(imageInput ? { inputLimits: SYNTHESIZED_IMAGE_LIMITS } : {}),
+        });
+        placed.add(entry.id);
+      }
+
+      if (next.length === 0 || context.signal.aborted) return;
+      await context.publish({
+        persist: { models: next, checkedAt: Date.now() },
+        update: () => { dynamicModels = next; },
+      });
+    },
+  };
+};
+
+export const VERCEL_TOKEN_PASS_MODEL_IDS: ReadonlySet<string> = new Set([
+  "zai/glm-5.3",
+  "zai/glm-5.3-flash",
+  "moonshotai/kimi-k3",
+  "moonshotai/kimi-k3.1-pro",
+  "deepseek/deepseek-v4.1-flash-1017",
+  "deepseek/deepseek-v4.1-flash-1214",
+  "amazon/ergo-1.0",
+]);
+
+export const vercelTokenPassWithDiscovery = (): Provider<"anthropic-messages"> => {
+  const baseProvider = vercelAIGatewayProvider();
+  const shipped: readonly Model<"anthropic-messages">[] = baseProvider
+    .getModels()
+    .filter((model) => VERCEL_TOKEN_PASS_MODEL_IDS.has(model.id))
+    .map((model) => ({ ...model, provider: "vercel-token-pass" }));
+  let dynamicModels: readonly Model<"anthropic-messages">[] | undefined;
+
+  const chat = () => dynamicModels ?? shipped;
+
+  return {
+    ...baseProvider,
+    id: "vercel-token-pass",
+    name: "Vercel Token Pass",
+    auth: { apiKey: envApiKeyAuth("Vercel Token Pass API key", ["VERCEL_TOKEN_PASS_API_KEY"]) },
+    getModels: chat,
+    getAllModels: chat,
+    refreshModels: async (context) => {
+      const stored = context.stored?.models.filter(
+        (model: { provider: string; id: string } & Parameters<typeof isModelType>[0]) =>
+          model.provider === "vercel-token-pass" &&
+          VERCEL_TOKEN_PASS_MODEL_IDS.has(model.id) &&
+          isModelType(model, "chat")
+      ) as unknown as Model<"anthropic-messages">[] | undefined;
+      if (stored !== undefined && stored.length > 0) {
+        if (!(await context.publish({ update: () => { dynamicModels = stored; } }))) return;
+      }
+      if (!context.allowNetwork || context.signal.aborted || !discoveryEnabled()) return;
+      const baseUrl = (context.baseUrl ?? baseProvider.baseUrl ?? "https://ai-gateway.vercel.sh").replace(/\/+$/, "");
+      const fetched = await fetch(`${baseUrl}/v1/models`, {
+        headers: { accept: "application/json" },
+        signal: timedSignal(context.signal, OPENROUTER_TIMEOUT_MS),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`Vercel Token Pass /v1/models answered ${res.status}`);
+          const body = (await res.json()) as { data?: unknown };
+          if (!Array.isArray(body?.data)) throw new Error("Vercel Token Pass /v1/models returned an invalid list");
+          return body.data.filter(
+            (item): item is VercelGatewayEntry =>
+              isRecord(item) && typeof item.id === "string" && VERCEL_TOKEN_PASS_MODEL_IDS.has(item.id)
+          );
+        })
+        .catch((error: unknown) => {
+          console.log(`[hearth] vercel-token-pass discovery skipped (${error instanceof Error ? error.message : error})`);
+          return undefined;
+        });
+      if (!fetched || fetched.length === 0 || context.signal.aborted) return;
+
+      const liveById = new Map(fetched.map((entry) => [entry.id, entry]));
+      const next: Model<"anthropic-messages">[] = [];
+      const placed = new Set<string>();
+
+      for (const model of shipped) {
+        const entry = liveById.get(model.id);
+        next.push(
+          entry
+            ? {
+                ...model,
+                contextWindow: positiveInt(entry.context_window) ?? model.contextWindow,
+                maxTokens: positiveInt(entry.max_tokens) ?? model.maxTokens,
+                cost: entry.pricing ? vercelGatewayCost(entry.pricing) : model.cost,
+              }
+            : model
+        );
+        placed.add(model.id);
+      }
+
+      for (const entry of fetched) {
+        if (placed.has(entry.id) || entry.type !== "language") continue;
+        const imageInput = Boolean(entry.modalities?.input?.includes("image") || entry.tags?.includes("vision"));
+        const reasoning = Boolean(entry.tags?.includes("reasoning") || entry.reasoning_options?.length);
+        const contextWindow = positiveInt(entry.context_window) ?? 128_000;
+        const maxTokens = Math.min(positiveInt(entry.max_tokens) ?? 16_384, contextWindow);
+        next.push({
+          type: "chat",
+          id: entry.id,
+          name: trimmed(entry.name) ?? entry.id,
+          api: "anthropic-messages",
+          provider: "vercel-token-pass",
           baseUrl,
           reasoning,
           input: imageInput ? ["text", "image"] : ["text"],

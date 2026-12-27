@@ -166,13 +166,21 @@ test('existing users can opt in and revoke in Settings; Check now does not grant
 
 async function reachUpdateChoice(page: Page, firstVisit: boolean) {
   const wizard = page.getByTestId('onboarding');
-  await wizard.getByRole('button', { name: /Choose an AI/ }).click();
+  const next = wizard.getByTestId('onboarding-next');
+  await next.click();
+  await wizard.getByRole('radio', { name: /Work directly on this computer/ }).check();
+  await next.click();
+  await wizard.getByTestId('onboarding-discovered-providers').getByRole('button', { name: /^Test / }).first().click();
+  await expect(next).toBeEnabled();
+  await next.click();
   if (firstVisit) {
-    const model = wizard.getByLabel('Default model for');
-    await expect.poll(() => model.locator('option').count()).toBeGreaterThan(1);
-    await model.selectOption({ index: 1 });
+    await wizard.getByLabel('Default model for').click();
+    const picker = page.getByRole('dialog', { name: 'Choose a model' });
+    await expect.poll(() => picker.locator('[data-model-key]').count()).toBeGreaterThan(0);
+    await picker.locator('[data-model-key]').first().click();
+    await picker.getByRole('button', { name: 'Use as default', exact: true }).click();
   }
-  await wizard.getByRole('button', { name: /Pick a workspace/ }).click();
+  await next.click();
   await wizard.getByRole('button', { name: 'Use workspace' }).click();
   await expect(wizard.getByRole('radio', { name: 'Check automatically' })).toBeVisible();
 }

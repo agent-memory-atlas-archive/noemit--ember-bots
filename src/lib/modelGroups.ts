@@ -3,6 +3,7 @@ import type { ModelOption } from '../types';
 export type ModelGroup = { id: string; title: string; models: ModelOption[] };
 
 export const VERCEL_GATEWAY = 'vercel-ai-gateway';
+export const VERCEL_TOKEN_PASS = 'vercel-token-pass';
 // A picker section, never a provider ID for credentials, saved choices or requests.
 export const TOKEN_PASS = { id: 'vercel-ai-gateway:token-pass', title: 'Vercel Token Pass' };
 const featured = new Set([
@@ -30,7 +31,7 @@ export function groupModelsByProvider(
     a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
   );
   const gateway = byProvider.get(VERCEL_GATEWAY);
-  if (gateway) {
+  if (gateway && !byProvider.has(VERCEL_TOKEN_PASS)) {
     const shortlist = gateway.models.filter(model => featured.has(model.modelID));
     if (shortlist.length) groups.splice(groups.indexOf(gateway), 0, { ...TOKEN_PASS, models: shortlist });
   }

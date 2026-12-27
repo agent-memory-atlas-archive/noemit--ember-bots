@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { piImportOpenCodeProviders, piLoadProviders, piRemoveProvider, piSetProviderKey } from '../src/piApi';
+import { piImportOpenCodeProviders, piLoadProviders, piRemoveProvider, piSetProviderKey, piTestProvider } from '../src/piApi';
 
 const calls: Array<{ method: string; path: string; body?: unknown }> = [];
 let credentials: Record<string, 'api_key' | 'oauth' | null> = {};
@@ -175,4 +175,39 @@ test('piLoadProviders parses openCodeImportable and piImportOpenCodeProviders po
     { method: 'GET', path: '/providers', body: undefined },
     { method: 'POST', path: '/providers/import', body: { providers: ['opencode'] } },
   ]);
+});
+
+test('piTestProvider posts /providers/:id/test and surfaces pass/fail results', async () => {
+  calls.length = 0;
+  (globalThis as unknown as { window: unknown }).window = {
+    ember: {
+      piRequest: async (_endpointId: string, path: string, init?: { method?: string; body?: unknown }) => {
+        const method = init?.method ?? 'GET';
+        calls.push({ method, path, body: init?.body });
+        if (path === '/providers/openai/test' && method === 'POST') {
+          return { ok: true, status: 200, data: { ok: true, provider: 'openai', model: 'gpt-4.1-mini' } };
+        }
+        if (path === '/providers/anthropic/test' && method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            data: { ok: false, provider: 'anthropic', error: 'Anthropic rejected this credential. Check the key or sign in again.' },
+          };
+        }
+        return { ok: false, status: 0, data: null };
+      },
+    },
+  };
+
+  expect(await piTestProvider('pi:test', 'openai')).toEqual({
+    ok: true,
+    status: 200,
+    model: 'gpt-4.1-mini',
+  });
+  expect(await piTestProvider('pi:test', 'anthropic')).toEqual({
+    ok: false,
+    status: 200,
+    error: 'Anthropic rejected this credential. Check the key or sign in again.',
+  });
+  expect((await piTestProvider('pi:test', 'google')).ok).toBe(false);
 });

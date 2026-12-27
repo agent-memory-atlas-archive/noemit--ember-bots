@@ -188,6 +188,26 @@ export type CreateContainerRequest = {
   passthrough?: ContainerCredentialPassthrough;
 };
 
+export type ContainerProgressEvent = {
+  step: string;
+  detail?: string;
+  kind?: 'step' | 'log';
+};
+
+export type HostProviderCandidate = {
+  id: string;
+  type: 'api_key' | 'oauth';
+  source: 'local' | 'env' | 'opencode';
+  envVar?: string;
+};
+
+export type CopyHostProvidersResult = {
+  ok: boolean;
+  copied: string[];
+  failed: Array<{ id: string; message: string }>;
+  message?: string;
+};
+
 export type CreateContainerResult =
   | {
       ok: true;
@@ -1265,8 +1285,15 @@ export type EmberBridge = {
   startContainerRuntime?(runtime: ContainerRuntimeKind): Promise<{ ok: boolean; message: string }>;
   pickContainerFolder?(): Promise<string | null>;
   createContainerKiln?(request: CreateContainerRequest): Promise<CreateContainerResult>;
+  onContainerProgress?(listener: (event: ContainerProgressEvent) => void): () => void;
   containerKilnAction?(endpointId: string, action: ContainerActionKind): Promise<ContainerActionResult>;
   removeContainerKiln?(endpointId: string, mode: RemoveContainerMode): Promise<{ ok: boolean; message: string }>;
+  listHostProvidersForContainer?(endpointId: string): Promise<HostProviderCandidate[]>;
+  copyHostProvidersToContainer?(
+    endpointId: string,
+    providerIds: string[],
+    alsoSaveLocally?: boolean
+  ): Promise<CopyHostProvidersResult>;
 };
 
 declare global {

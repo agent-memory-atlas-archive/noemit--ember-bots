@@ -1607,6 +1607,17 @@ const piRequest = async (
       default: { provider: 'faux-hearth', modelId: 'glm-5.3-flash' },
     });
   }
+  const testMatch = /^\/providers\/([^/]+)\/test$/.exec(url.pathname);
+  if (testMatch && method === 'POST') {
+    const providerId = decodeURIComponent(testMatch[1]);
+    const configured =
+      providerCredentials.has(providerId) ||
+      custom.some((entry) => entry.id === providerId) ||
+      (providerId === 'ollama' && Boolean(ollama?.hasModels));
+    return configured
+      ? ok({ ok: true, provider: providerId, model: 'mock-model' })
+      : ok({ ok: false, provider: providerId, error: `${providerId} has no saved credential.` });
+  }
   // OAuth sign-in, mirroring Hearth: start hands back a device code, poll reports progress,
   // delete cancels. In-memory only, so a reload forgets a flow exactly like a real abandoned one.
   const loginMatch = /^\/providers\/([^/]+)\/login$/.exec(url.pathname);
@@ -2490,6 +2501,7 @@ const providers = [
   { id: 'openrouter', name: 'OpenRouter', signIn: null },
   { id: 'deepinfra', name: 'DeepInfra', signIn: null },
   { id: 'vercel-ai-gateway', name: 'Vercel AI Gateway', signIn: null },
+  { id: 'vercel-token-pass', name: 'Vercel Token Pass', signIn: null },
   {
     id: 'xai',
     name: 'xAI',
@@ -2981,6 +2993,17 @@ export const bridge: EmberBridge = {
     settings = {
       ...settings,
       piEndpoints: [...settings.piEndpoints.filter((entry) => entry.id !== endpoint.id), endpoint],
+      ...(!workspaceHostPath
+        ? {
+            instanceDefaults: {
+              ...settings.instanceDefaults,
+              [endpoint.id]: {
+                ...settings.instanceDefaults[endpoint.id],
+                bypass: true,
+              },
+            },
+          }
+        : {}),
     };
     mockContainerStatuses.set(endpoint.id, 'ready');
     emitMockInstancesUpdated();
@@ -2990,6 +3013,38 @@ export const bridge: EmberBridge = {
       seededCredentials,
       message: `${endpoint.label} is running and connected.`,
     };
+  },
+  onContainerProgress: () => () => {},
+  listHostProvidersForContainer: async (endpointId: string) => {
+    const ep = settings.piEndpoints.find((entry) => entry.id === endpointId);
+    if (!ep?.container) return [];
+    const results: Array<{ id: string; type: 'api_key' | 'oauth'; source: 'local' | 'env' | 'opencode'; envVar?: string }> = [];
+    const seen = new Set<string>();
+    const rawParam = new URLSearchParams(window.location.search).get('hostProviders') ?? '';
+    for (const token of rawParam.split(',').map((s) => s.trim()).filter(Boolean)) {
+      const [id, rawSource] = token.split(':');
+      if (!id || seen.has(id)) continue;
+      const source: 'local' | 'env' | 'opencode' =
+        rawSource === 'env' || rawSource === 'opencode' ? rawSource : 'local';
+      seen.add(id);
+      results.push({ id, type: 'api_key', source });
+    }
+    for (const [id, cred] of providerCredentials.entries()) {
+      if (id === 'faux-hearth' || seen.has(id)) continue;
+      seen.add(id);
+      results.push({ id, type: cred, source: 'local' });
+    }
+    return results;
+  },
+  copyHostProvidersToContainer: async (endpointId: string, providerIds: string[]) => {
+    const ep = settings.piEndpoints.find((entry) => entry.id === endpointId);
+    if (!ep?.container) return { ok: false, copied: [], failed: [], message: 'Container not found.' };
+    const copied: string[] = [];
+    for (const id of providerIds) {
+      providerCredentials.set(id, 'api_key');
+      copied.push(id);
+    }
+    return { ok: true, copied, failed: [] };
   },
   containerKilnAction: async (endpointId, action) => {
     const endpoint = settings.piEndpoints.find((entry) => entry.id === endpointId);

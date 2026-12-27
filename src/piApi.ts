@@ -1674,6 +1674,38 @@ export const piSetProviderKey = async (
     : { ok: false, status: response.status, error: providerErrorText(response.data, `HTTP ${response.status || 'no reply'}`) };
 };
 
+/** Test whether a provider's active credential on the Hearth host can complete a minimal request. */
+export const piTestProvider = async (
+  endpointId: string,
+  providerId: string
+): Promise<{ ok: boolean; status: number; model?: string; error?: string }> => {
+  const response = await request<{ ok?: unknown; model?: unknown; error?: unknown }>(
+    endpointId,
+    `/providers/${encodeURIComponent(providerId)}/test`,
+    { method: 'POST', body: {} }
+  );
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      error: providerErrorText(
+        response.data,
+        response.status ? `HTTP ${response.status}` : 'The host did not answer. Check that it is running, then test again.'
+      ),
+    };
+  }
+  const ok = response.data?.ok === true;
+  const model = typeof response.data?.model === 'string' ? response.data.model : undefined;
+  return ok
+    ? { ok: true, status: response.status, ...(model ? { model } : {}) }
+    : {
+        ok: false,
+        status: response.status,
+        ...(model ? { model } : {}),
+        error: providerErrorText(response.data, 'The provider could not complete the test. Check the credential and try again.'),
+      };
+};
+
 /** Begin (or resume) a provider sign-in on the Hearth host; returns the device code when there is one. */
 export const piStartProviderLogin = async (
   endpointId: string,

@@ -4,6 +4,7 @@ import {
   onboardingModelReady,
   FREE_MODEL_TIP,
   firstIncompleteStep,
+  selectPopularProviders,
   setupComplete,
   needsOnboarding,
   stepStates,
@@ -59,7 +60,7 @@ describe('needsOnboarding', () => {
 describe('which steps to draw', () => {
   test('local setup skips connection when the included Kiln is ready', () => {
     const steps = stepsFor(world({ localReady: true }));
-    expect(steps.map((step) => step.id)).toEqual(['welcome', 'providers', 'first-agent', 'privacy']);
+    expect(steps.map((step) => step.id)).toEqual(['welcome', 'setup', 'providers', 'model', 'first-agent', 'privacy']);
   });
 
   test('a failed local keeps the connection step', () => {
@@ -70,8 +71,8 @@ describe('which steps to draw', () => {
   test('only supported desktop installs offer the optional updates step', () => {
     const remote = world({ remoteReady: true });
     expect(stepsFor(remote, false).some(step => step.id === 'updates')).toBe(false);
-    expect(stepsFor(remote, true, 'remote').map(step => step.id)).toEqual(['welcome', 'connection', 'updates', 'privacy']);
-    expect(stepsFor(world({ localReady: true }), true).map(step => step.id)).toEqual(['welcome', 'providers', 'first-agent', 'updates', 'privacy']);
+    expect(stepsFor(remote, true, 'remote').map(step => step.id)).toEqual(['welcome', 'setup', 'connection', 'updates', 'privacy']);
+    expect(stepsFor(world({ localReady: true }), true).map(step => step.id)).toEqual(['welcome', 'setup', 'providers', 'model', 'first-agent', 'updates', 'privacy']);
   });
 
   test('only the connection step blocks', () => {
@@ -81,8 +82,25 @@ describe('which steps to draw', () => {
   test('remote setup always asks which computer, never for a local token, provider or workspace', () => {
     for (const localReady of [false, true]) {
       expect(stepsFor(world({ localReady, remoteReady: true }), false, 'remote').map(step => step.id))
-        .toEqual(['welcome', 'connection', 'privacy']);
+        .toEqual(['welcome', 'setup', 'connection', 'privacy']);
     }
+  });
+
+  test('container setup includes container creation, naming computers, followed by providers, model and workspace', () => {
+    const steps = stepsFor(world({ localReady: true }), true, 'container');
+    expect(steps.map((step) => step.id)).toEqual([
+      'welcome',
+      'setup',
+      'connection',
+      'hosts',
+      'providers',
+      'model',
+      'first-agent',
+      'updates',
+      'privacy',
+    ]);
+    expect(steps.find((step) => step.id === 'connection')?.title).toBe('Set up a container');
+    expect(steps.find((step) => step.id === 'hosts')?.title).toBe('Your computers');
   });
 });
 
@@ -174,6 +192,23 @@ describe('explicit onboarding model choice', () => {
     expect(setupComplete('local', true, true, true)).toBe(true);
     expect(setupComplete('remote', true, false, false)).toBe(true);
     expect(setupComplete('remote', false, true, true)).toBe(false);
+  });
+  test('selectPopularProviders picks top 5 in priority order and fills from remaining catalog', () => {
+    const full = [
+      { id: 'xai' }, { id: 'openrouter' }, { id: 'deepseek' }, { id: 'google' },
+      { id: 'openai' }, { id: 'anthropic' }, { id: 'openai-codex' }, { id: 'vercel-token-pass' }, { id: 'fireworks' },
+    ];
+    expect(selectPopularProviders(full).map((p) => p.id)).toEqual([
+      'openai-codex', 'vercel-token-pass', 'anthropic', 'openai', 'google',
+    ]);
+
+    const partial = [
+      { id: 'faux-hearth' }, { id: 'opencode' }, { id: 'deepseek' },
+      { id: 'google' }, { id: 'deepinfra' }, { id: 'xai' },
+    ];
+    expect(selectPopularProviders(partial).map((p) => p.id)).toEqual([
+      'google', 'faux-hearth', 'opencode', 'deepseek', 'deepinfra',
+    ]);
   });
 });
 

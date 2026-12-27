@@ -19,7 +19,8 @@ test('Mosaic replaces Pip in settings and keeps custom shape and colour in the r
   await dialog.getByRole('button', { name: 'crown', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(row.locator('.blob-mosaic')).toHaveAttribute('data-shape', 'crown');
-  await expect(page.locator('main[data-session-key="pi:hearth::10"] [data-agent-glow]')).toHaveAttribute('style', /rgb\(21, 140, 186\)/);
+  await expect(page.locator('main[data-session-key="pi:hearth::10"]')).toHaveAttribute('style', /--bot-accent:\s*#158cba/i);
+  await expect(page.locator('main[data-session-key="pi:hearth::10"] [data-agent-glow]')).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await row.locator('.mosaic-step').evaluate(el => getComputedStyle(el).animationName)).toBe('none');
   await page.screenshot({ path: testInfo.outputPath('mosaic-rail-custom.png') });

@@ -45,6 +45,26 @@ function getOrCreateMosaicArt(resolved: AvatarIdentity, themeRevision: number): 
   return mosaicArtCache.set(key, art);
 }
 
+function mosaicGridLayout(size: number): { viewBox: string; transform: string } {
+  const whole = Math.floor(size / 14);
+  if (whole >= 1 && whole * 14 >= size * 0.85) {
+    const offset = Math.floor((size - whole * 14) / 2);
+    return {
+      viewBox: `0 0 ${size} ${size}`,
+      transform: `translate(${offset + whole} ${offset}) scale(${whole})`,
+    };
+  }
+  const half = Math.floor((size / 14) * 2) / 2;
+  if (half >= 1) {
+    const offset = Math.floor(size - half * 14) / 2;
+    return {
+      viewBox: `0 0 ${size} ${size}`,
+      transform: `translate(${offset + half} ${offset}) scale(${half})`,
+    };
+  }
+  return { viewBox: '0 0 100 100', transform: 'translate(8 1) scale(7)' };
+}
+
 function MosaicBlobImpl({ seed, identity, size = 30, mood = 'idle', interactive = true }: Props) {
   const instanceId = normalizeAnimationScope(React.useId());
   const wrapper = React.useRef<HTMLDivElement>(null);
@@ -57,6 +77,7 @@ function MosaicBlobImpl({ seed, identity, size = 30, mood = 'idle', interactive 
     const resolved = identity ?? seedIdentity(seed);
     return getOrCreateMosaicArt(resolved, themeRevision);
   }, [identity, seed, themeRevision]);
+  const grid = mosaicGridLayout(size);
   // A two-cell white has only two legal pupil positions. No interpolation off the grid.
   const snapGaze = React.useCallback((x: number): [number, number] =>
     [(x >= 0 ? 1 : 0) - (art.lookRight ? 1 : 0), 0], [art.lookRight]);
@@ -65,8 +86,8 @@ function MosaicBlobImpl({ seed, identity, size = 30, mood = 'idle', interactive 
     '--mosaic-eye-delay': `${art.eyeDelay}s`, '--mosaic-gaze-step': art.lookRight ? '-1px' : '1px',
   } as React.CSSProperties}>
     <div className="mosaic-step">
-      <svg viewBox="0 0 100 100" width={size} height={size}>
-        <g data-mosaic-grid transform="translate(8 1) scale(7)" shapeRendering="crispEdges">
+      <svg viewBox={grid.viewBox} width={size} height={size}>
+        <g data-mosaic-grid transform={grid.transform} shapeRendering="crispEdges">
           {art.tiles.map(({ x, y, fill }) => <rect key={`${x}:${y}`} x={x} y={y} width={1} height={1} fill={fill} />)}
           {mood === 'thinking' || mood === 'busy' ? <MosaicActivity instanceId={instanceId} mood={mood} cells={art.tiles} seed={art.motionSeed} /> : null}
           {mood === 'thinking' ? <MosaicRainbow instanceId={instanceId} cells={art.tiles} seed={art.motionSeed} /> : null}

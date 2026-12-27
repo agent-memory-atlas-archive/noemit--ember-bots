@@ -10,8 +10,11 @@ import type { ContainerProbeResult, ContainerRuntimeKind } from './containerRunt
 import type {
   ContainerActionKind,
   ContainerActionResult,
+  ContainerProgressEvent,
+  CopyHostProvidersResult,
   CreateContainerRequest,
   CreateContainerResult,
+  HostProviderCandidate,
   RemoveContainerMode,
 } from './containerManager';
 
@@ -115,6 +118,11 @@ const ember = {
     ipcRenderer.invoke('ember:containers:pick-folder'),
   createContainerKiln: (request: CreateContainerRequest): Promise<CreateContainerResult> =>
     ipcRenderer.invoke('ember:containers:create', request),
+  onContainerProgress: (listener: (event: ContainerProgressEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: ContainerProgressEvent) => listener(progress);
+    ipcRenderer.on('ember:containers:progress', handler);
+    return () => ipcRenderer.removeListener('ember:containers:progress', handler);
+  },
   containerKilnAction: (endpointId: string, action: ContainerActionKind): Promise<ContainerActionResult> =>
     ipcRenderer.invoke('ember:containers:action', { endpointId, action }),
   removeContainerKiln: (
@@ -122,6 +130,14 @@ const ember = {
     mode: RemoveContainerMode
   ): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke('ember:containers:remove', { endpointId, mode }),
+  listHostProvidersForContainer: (endpointId: string): Promise<HostProviderCandidate[]> =>
+    ipcRenderer.invoke('ember:containers:host-providers', { endpointId }),
+  copyHostProvidersToContainer: (
+    endpointId: string,
+    providerIds: string[],
+    alsoSaveLocally = false
+  ): Promise<CopyHostProvidersResult> =>
+    ipcRenderer.invoke('ember:containers:copy-host-providers', { endpointId, providerIds, alsoSaveLocally }),
 };
 
 contextBridge.exposeInMainWorld('ember', ember);

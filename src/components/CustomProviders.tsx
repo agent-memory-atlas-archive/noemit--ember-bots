@@ -109,7 +109,10 @@ export default function CustomProviders({ endpointId, hostName, onChange }: {
       <h3 className="text-sm font-medium">Custom / OpenAI-compatible</h3>
       {!editing ? <Button variant="secondary" disabled={busy} onClick={() => start('new')}>Add custom provider</Button> : null}
     </div>
-    <p className="text-xs text-muted-foreground">Connect a self-hosted server, including a LAN host such as NVIDIA Spark. {hostName} makes the requests and stores any API key; Ember does not save it.</p>
+    <p className="text-xs text-muted-foreground">
+      Connect a self-hosted server, including a LAN host such as NVIDIA Spark.
+      {endpointId !== 'pi:local' ? ` ${hostName} makes the requests and stores any API key; Ember does not save it.` : null}
+    </p>
     {catalog?.providers.map(provider => <div key={provider.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-xs">
       <div className="min-w-0 flex-1 basis-44 break-all"><p className="font-medium">{provider.name}</p><p className="text-muted-foreground">{provider.baseUrl} · {provider.hasApiKey ? 'API key saved' : 'No key needed'}</p></div>
       <Button variant="ghost" aria-label={`Edit ${provider.name}`} disabled={busy} onClick={() => start(provider)}>Edit</Button>

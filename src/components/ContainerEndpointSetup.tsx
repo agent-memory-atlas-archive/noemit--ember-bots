@@ -18,6 +18,7 @@ import type {
   ContainerLifetime,
   ContainerPreset,
   ContainerProbeResult,
+  ContainerProgressEvent,
   ContainerRuntimeKind,
   PiEndpoint,
 } from '../types';
@@ -26,6 +27,8 @@ type Props = {
   onCreated: (endpoint: PiEndpoint, message: string) => Promise<void> | void;
   initialProbe?: ContainerProbeResult | null;
   existingLabels?: readonly string[];
+  /** Streamlined onboarding mode: single Start button with automatic defaults. */
+  simple?: boolean;
 };
 
 const CPU_OPTIONS = [1, 2, 4, 8] as const;
@@ -45,6 +48,7 @@ export default function ContainerEndpointSetup({
   onCreated,
   initialProbe = null,
   existingLabels = [],
+  simple = false,
 }: Props) {
   const hasProbeApi =
     typeof window !== 'undefined' && typeof window.ember?.probeContainerRuntimes === 'function';
@@ -64,7 +68,7 @@ export default function ContainerEndpointSetup({
   const [workspaceReadOnly, setWorkspaceReadOnly] = React.useState(false);
   const [lifetime, setLifetime] = React.useState<ContainerLifetime>('persistent');
   const [cpus, setCpus] = React.useState(2);
-  const [memoryMb, setMemoryMb] = React.useState(2048);
+  const [memoryMb, setMemoryMb] = React.useState(4096);
 
   const [passProviders, setPassProviders] = React.useState(initialProbe ? initialProbe.availableCredentials.providers : false);
   const [passGitIdentity, setPassGitIdentity] = React.useState(initialProbe ? initialProbe.availableCredentials.gitIdentity : false);
@@ -73,6 +77,33 @@ export default function ContainerEndpointSetup({
   const [creating, setCreating] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState('');
   const [errorMessage, setErrorMessage] = React.useState('');
+  const [progressLogs, setProgressLogs] = React.useState<ContainerProgressEvent[]>([]);
+  const logBoxRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    const subscribe = window.ember?.onContainerProgress;
+    if (!subscribe) return;
+    let cancelled = false;
+    const unsubscribe = subscribe((event) => {
+      if (cancelled) return;
+      setProgressLogs((prev) => {
+        const next = [...prev, event];
+        return next.length > 150 ? next.slice(-150) : next;
+      });
+      if (event.kind !== 'log') {
+        setStatusMessage(event.step);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const el = logBoxRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [progressLogs]);
 
   const mounted = React.useRef(true);
   const probeSeq = React.useRef(0);
@@ -192,6 +223,7 @@ export default function ContainerEndpointSetup({
 
     setCreating(true);
     setErrorMessage('');
+    setProgressLogs([{ step: `Starting ${preset} container setup with ${selectedEntry.label}…`, kind: 'step' }]);
     setStatusMessage(
       `Building the ${preset} image and starting ${trimmed} with ${selectedEntry.label}… The first build downloads base packages and takes about a minute.`
     );
@@ -231,8 +263,187 @@ export default function ContainerEndpointSetup({
     }
   };
 
+  const handleQuickStart = async () => {
+    if (!window.ember?.createContainerKiln || busy || probing || !selectedEntry) return;
+    setCreating(true);
+    setErrorMessage('');
+    setProgressLogs([]);
+    try {
+      let activeRuntime = selectedEntry;
+      if (!activeRuntime.running) {
+        if (!activeRuntime.installed || !activeRuntime.canStart || !window.ember.startContainerRuntime) {
+          setErrorMessage(activeRuntime.detail || 'Install a container runtime first, then try again.');
+          return;
+        }
+        setProgressLogs((prev) => [...prev, { step: `Starting ${activeRuntime.label}…`, kind: 'step' }]);
+        setStatusMessage(`Starting ${activeRuntime.label}…`);
+        const started = await window.ember.startContainerRuntime(activeRuntime.runtime);
+        if (!mounted.current) return;
+        if (!started.ok) {
+          setErrorMessage(started.message);
+          setStatusMessage('');
+          return;
+        }
+        if (window.ember.probeContainerRuntimes) {
+          const refreshed = await window.ember.probeContainerRuntimes();
+          if (!mounted.current) return;
+          setProbe(refreshed);
+          const ready =
+            refreshed.runtimes.find((entry) => entry.runtime === activeRuntime.runtime && entry.running) ??
+            refreshed.runtimes.find((entry) => entry.running);
+          if (!ready) {
+            setErrorMessage(`${activeRuntime.label} didn’t finish starting. Try again in a moment.`);
+            setStatusMessage('');
+            return;
+          }
+          activeRuntime = ready;
+        }
+      }
+
+      const trimmed = label.trim() || 'Sandbox';
+      setProgressLogs((prev) => [
+        ...prev,
+        { step: `Preparing ${trimmed} with ${activeRuntime.label}…`, kind: 'step' },
+      ]);
+      setStatusMessage(
+        `Setting up your container with ${activeRuntime.label}… The first build takes 1–3 minutes.`
+      );
+      const result = await window.ember.createContainerKiln({
+        label: trimmed,
+        runtime: activeRuntime.runtime,
+        preset: 'developer',
+        cpus: 2,
+        memoryMb: 4096,
+        lifetime: 'ember',
+        passthrough: {
+          providers: Boolean(probe?.availableCredentials.providers),
+          gitIdentity: Boolean(probe?.availableCredentials.gitIdentity),
+          ghToken: false,
+        },
+      });
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setErrorMessage(result.message);
+        setStatusMessage('');
+        return;
+      }
+      setStatusMessage(result.message);
+      setLabel(nextSandboxLabel([...existingLabelsRef.current, trimmed]));
+      await onCreated(result.endpoint, result.message);
+    } catch {
+      if (mounted.current) {
+        setErrorMessage('Ember couldn’t start your container. Check your container runtime and try again.');
+        setStatusMessage('');
+      }
+    } finally {
+      if (mounted.current) setCreating(false);
+    }
+  };
+
   const installCmd = selectedEntry?.installCommand ?? probe?.runtimes[0]?.installCommand;
   const folderMissing = workspaceMode === 'folder' && !workspaceHostPath.trim();
+
+  if (simple) {
+    const canAutoStart = Boolean(
+      selectedEntry && (selectedEntry.running || (selectedEntry.installed && selectedEntry.canStart))
+    );
+    return (
+      <div className="flex flex-col items-start gap-4">
+        {probing && !probe ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            <span>Checking your computer…</span>
+          </div>
+        ) : !hasProbeApi && !probe ? (
+          <p className="text-sm text-muted-foreground">
+            Open Ember Bots on the desktop to start a container on this computer.
+          </p>
+        ) : canAutoStart ? (
+          <Button
+            type="button"
+            size="lg"
+            disabled={busy || probing}
+            onClick={() => void handleQuickStart()}
+          >
+            {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
+            {busy ? 'Starting container…' : 'Start'}
+          </Button>
+        ) : (
+          <div className="flex w-full flex-col gap-3 rounded-lg border border-border/80 bg-muted/20 p-4 text-sm">
+            <p className="text-foreground">
+              {selectedEntry?.installed
+                ? `${selectedEntry.label} needs to be running before Ember Bots can start your container.`
+                : 'A container runtime isn’t installed on this computer yet.'}
+            </p>
+            {!selectedEntry?.installed && installCmd ? (
+              <div className="flex items-center gap-2 rounded-md border bg-background/80 px-3 py-2 font-mono text-xs">
+                <code className="min-w-0 flex-1 break-all">{installCmd}</code>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    void copyText(installCmd).then((ok) => {
+                      if (!ok || !mounted.current) return;
+                      setCopiedCmd(true);
+                      window.setTimeout(() => {
+                        if (mounted.current) setCopiedCmd(false);
+                      }, 1_800);
+                    });
+                  }}
+                >
+                  {copiedCmd ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                  {copiedCmd ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            ) : null}
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={probing || busy}
+                onClick={() => void runProbe()}
+              >
+                <RefreshCw className={cn('size-3.5', probing && 'animate-spin')} aria-hidden="true" />
+                Check again
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {probeError ? (
+          <p role="alert" className="text-sm text-destructive">{probeError}</p>
+        ) : null}
+        {errorMessage ? (
+          <p role="alert" className="text-sm text-destructive">{errorMessage}</p>
+        ) : null}
+        {statusMessage ? (
+          <p role="status" className="text-sm text-muted-foreground">{statusMessage}</p>
+        ) : null}
+        {progressLogs.length > 0 ? (
+          <div
+            ref={logBoxRef}
+            data-testid="container-setup-log"
+            aria-label="Container setup log"
+            className="max-h-48 w-full overflow-y-auto rounded-lg border border-border/70 bg-muted/30 p-3 font-mono text-[11.5px] leading-relaxed"
+          >
+            {progressLogs.map((entry, idx) => (
+              <div
+                key={idx}
+                className={cn(
+                  'break-words',
+                  entry.kind === 'log' ? 'text-muted-foreground' : 'font-medium text-foreground'
+                )}
+              >
+                {entry.kind === 'log' ? `  ${entry.step}` : `▸ ${entry.step}`}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 rounded-lg border bg-muted/15 p-4 text-xs">
@@ -395,7 +606,7 @@ export default function ContainerEndpointSetup({
                 >
                   <span className="font-medium text-foreground">Developer &amp; research (Recommended)</span>
                   <span className="mt-0.5 text-[11px] text-muted-foreground">
-                    bun, uv, Python 3, Node.js, git, ripgrep, fd, jq, sqlite3, pandoc, poppler PDF tools
+                    Chromium (Playwright MCP), bun, uv, Python 3, Node.js, git, ripgrep, fd, jq, sqlite3, pandoc, poppler PDF tools
                   </span>
                 </button>
                 <button
@@ -410,7 +621,7 @@ export default function ContainerEndpointSetup({
                 >
                   <span className="font-medium text-foreground">Minimal</span>
                   <span className="mt-0.5 text-[11px] text-muted-foreground">
-                    Smallest image: bash, git, curl, jq, ripgrep, and Kiln
+                    Smallest image: Chromium (Playwright MCP), Node.js, bash, git, curl, jq, ripgrep, and Kiln
                   </span>
                 </button>
               </div>
@@ -654,6 +865,26 @@ export default function ContainerEndpointSetup({
             ) : null}
             {statusMessage ? (
               <p role="status" className="text-muted-foreground">{statusMessage}</p>
+            ) : null}
+            {progressLogs.length > 0 ? (
+              <div
+                ref={logBoxRef}
+                data-testid="container-setup-log"
+                aria-label="Container setup log"
+                className="max-h-40 w-full overflow-y-auto rounded-md border border-border/70 bg-background/70 p-2.5 font-mono text-[11px] leading-relaxed"
+              >
+                {progressLogs.map((entry, idx) => (
+                  <div
+                    key={idx}
+                    className={cn(
+                      'break-words',
+                      entry.kind === 'log' ? 'text-muted-foreground' : 'font-medium text-foreground'
+                    )}
+                  >
+                    {entry.kind === 'log' ? `  ${entry.step}` : `▸ ${entry.step}`}
+                  </div>
+                ))}
+              </div>
             ) : null}
 
             <div className="flex items-center gap-2">

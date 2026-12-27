@@ -15,6 +15,11 @@ const openLogin = async (page: Page, scenario: 'lost' | 'stale') => {
       const reply = (data: unknown, status = 200) => ({ ok: status === 200, status, data: data as never });
       if (path === '/providers') return reply({ providers: [{ id: 'openai-codex', name: 'OpenAI Codex (legacy)', credential: probe.complete ? 'oauth' : null,
         signIn: { label: 'OpenAI (ChatGPT Plus/Pro)' } }] });
+      if (path === '/providers/openai-codex/test' && init?.method === 'POST') {
+        return probe.complete
+          ? reply({ ok: true, provider: 'openai-codex', model: 'gpt-5' })
+          : reply({ ok: false, provider: 'openai-codex', error: 'Not signed in.' });
+      }
       if (path === '/providers/openai-codex/login') {
         if (init?.method === 'POST') {
           probe.starts++;
@@ -31,7 +36,9 @@ const openLogin = async (page: Page, scenario: 'lost' | 'stale') => {
       return original(endpoint, path, init);
     };
   }, scenario);
-  await page.getByRole('button', { name: /Choose an AI/ }).click();
+  await page.getByTestId('onboarding-next').click();
+  await page.getByRole('radio', { name: /Work directly on this computer/ }).check();
+  await page.getByTestId('onboarding-next').click();
   await page.getByRole('button', { name: 'Refresh providers', exact: true }).click();
   await page.getByRole('button', { name: 'OpenAI (ChatGPT Plus/Pro)', exact: true }).click();
   return page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Sign in to OpenAI (ChatGPT Plus/Pro)', exact: true }) });
@@ -50,6 +57,7 @@ test('a lost sign-in is not success; retry waits for explicit completion', async
   await expect(dialog.getByText('OpenAI (ChatGPT Plus/Pro) is connected.', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(page.getByRole('region', { name: 'Default model for new chats' })).toHaveCount(0);
+  await page.getByTestId('onboarding-next').click();
   await expect(page.getByLabel('Default model for')).toBeVisible();
 });
 

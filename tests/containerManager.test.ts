@@ -303,7 +303,8 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     const created = await manager.create({ label: 'Mac Box', preset: 'minimal' }, []);
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    expect(created.endpoint.container?.image).toBe('ember-kiln-minimal-amd64:1.27.0');
+    expect(created.endpoint.container?.image).toBe('ember-kiln-minimal-amd64:1.27.0-browser1');
+    expect(created.endpoint.container?.memoryMb).toBe(4096);
 
     const buildCmd = commands.find((c) => c.file === 'container' && c.args[0] === 'build');
     const seedCmd = commands.find((c) => c.file === 'container' && c.args.includes('--rm'));

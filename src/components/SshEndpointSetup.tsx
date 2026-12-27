@@ -24,6 +24,34 @@ export const isLoopbackSshHost = (host: Pick<SshHostCandidate, 'hostName'>): boo
   return name === '127.0.0.1' || name === 'localhost' || name === '::1';
 };
 
+const GIT_ONLY_SSH_HOSTS = new Set([
+  'github.com',
+  'ssh.github.com',
+  'gist.github.com',
+  'gitlab.com',
+  'altssh.gitlab.com',
+  'bitbucket.org',
+  'ssh.dev.azure.com',
+  'vs-ssh.visualstudio.com',
+  'codeberg.org',
+  'git.sr.ht',
+  'source.developers.google.com',
+]);
+
+export const isGitOnlySshHost = (host: Pick<SshHostCandidate, 'alias' | 'hostName' | 'user'>): boolean => {
+  const candidates = [host.hostName, host.alias]
+    .map((value) => value?.trim().toLowerCase())
+    .filter((value): value is string => Boolean(value));
+  for (const name of candidates) {
+    if (GIT_ONLY_SSH_HOSTS.has(name)) return true;
+    if (name.endsWith('.github.com') || name.endsWith('.gitlab.com')) return true;
+  }
+  return false;
+};
+
+export const isRemoteServerSshHost = (host: Pick<SshHostCandidate, 'alias' | 'hostName' | 'user'>): boolean =>
+  !isLoopbackSshHost(host) && !isGitOnlySshHost(host);
+
 const candidateSubtitle = (host: SshHostCandidate): string => {
   const parts: string[] = [];
   if (host.user && host.hostName) parts.push(`${host.user}@${host.hostName}`);
@@ -44,7 +72,7 @@ export default function SshEndpointSetup({
   const dismissedSet = React.useMemo(() => new Set(dismissedHosts), [dismissedHosts]);
   const visibleHosts = React.useMemo(() => hosts.filter((host) => !dismissedSet.has(host.alias)), [hosts, dismissedSet]);
   const dismissedCount = hosts.length - visibleHosts.length;
-  const remoteHosts = React.useMemo(() => visibleHosts.filter((host) => !isLoopbackSshHost(host)), [visibleHosts]);
+  const remoteHosts = React.useMemo(() => visibleHosts.filter((host) => isRemoteServerSshHost(host)), [visibleHosts]);
   const loopbackHosts = React.useMemo(() => visibleHosts.filter((host) => isLoopbackSshHost(host)), [visibleHosts]);
   const [loadingHosts, setLoadingHosts] = React.useState(false);
   const [target, setTarget] = React.useState('');

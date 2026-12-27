@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import EndpointsSettings from '../src/components/EndpointsSettings';
+import { isGitOnlySshHost, isRemoteServerSshHost } from '../src/components/SshEndpointSetup';
 import type { Instance, PiEndpoint } from '../src/types';
 
 describe('EndpointsSettings SSH UI', () => {
@@ -60,5 +61,16 @@ describe('EndpointsSettings SSH UI', () => {
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }
+  });
+
+  test('filters out git-only and loopback hosts from remote SSH server candidates', () => {
+    expect(isGitOnlySshHost({ alias: 'github', hostName: 'github.com', user: 'git' })).toBe(true);
+    expect(isGitOnlySshHost({ alias: 'gitlab.com' })).toBe(true);
+    expect(isGitOnlySshHost({ alias: 'work-git', hostName: 'ssh.github.com' })).toBe(true);
+    expect(isGitOnlySshHost({ alias: 'tower', hostName: '10.0.0.42', user: 'em' })).toBe(false);
+
+    expect(isRemoteServerSshHost({ alias: 'github', hostName: 'github.com' })).toBe(false);
+    expect(isRemoteServerSshHost({ alias: 'local-tunnel', hostName: '127.0.0.1' })).toBe(false);
+    expect(isRemoteServerSshHost({ alias: 'tower', hostName: '10.0.0.42', user: 'em' })).toBe(true);
   });
 });

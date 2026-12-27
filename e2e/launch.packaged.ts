@@ -47,10 +47,7 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     const window = await app.firstWindow();
     await window.setViewportSize({ width: 1600, height: 1000 });
     await expect(window.getByTestId('onboarding')).toBeVisible();
-    await expect(window.getByRole('heading', { name: 'Setting up Ember Bots' })).toBeVisible();
-    const headingRow = window.getByRole('heading', { name: 'Setting up Ember Bots' }).locator('..');
-    await expect(headingRow).toHaveCSS('padding-top', '26px');
-    await expect(headingRow).toHaveCSS('padding-bottom', '26px');
+    await expect(window.getByRole('heading', { name: 'Welcome to Ember Bots' })).toBeVisible();
     await expect.poll(() => window.evaluate(async () => (await window.ember.getSettings()).localHarnessState?.kind), { timeout: 30000 }).toBe('started');
     pid = JSON.parse(await readFile(join(profile, 'ember-harness.lock'), 'utf8')).pid;
     const endpoint = await window.evaluate(async () => (await window.ember.getSettings()).piEndpoints.find(e => e.id === 'pi:local')!);
@@ -58,11 +55,11 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     expect(response.ok).toBe(true);
     const wizard = window.getByTestId('onboarding');
     const next = wizard.getByTestId('onboarding-next');
-    const providers = wizard.getByRole('button', { name: /Choose an AI/ });
+    await next.click();
+    await expect(wizard.getByRole('radio', { name: /Set Ember Bots up on this computer/ })).toBeChecked();
+    await expect(wizard.getByRole('radio', { name: /Connect this app to Ember Bots or a Kiln/ })).toBeVisible();
+    await next.click();
     const folders = wizard.getByRole('button', { name: /Pick a workspace/ });
-    await expect(wizard.getByRole('radio', { name: /Set Ember up on this computer/ })).toBeChecked();
-    await expect(wizard.getByRole('radio', { name: /Connect to Ember on another computer/ })).toBeVisible();
-    await providers.click();
     await expect(folders).toBeDisabled();
     await expect(next).toBeDisabled();
     if (process.env.EMBER_VERIFY_OPENAI_LOGIN === '1') {
@@ -84,10 +81,13 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     await editor.getByLabel('Model IDs').fill('packaging-fixture');
     await editor.getByRole('button', { name: 'Save custom provider' }).click();
     const model = wizard.getByLabel('Default model for');
-    await expect(model).toHaveValue('');
+    await expect(model).toContainText('Choose a default model');
     await expect(folders).toBeDisabled();
-    const option = model.locator('option').filter({ hasText: 'packaging-fixture' });
-    await model.selectOption((await option.getAttribute('value'))!);
+    await model.click();
+    const modelDialog = window.getByRole('dialog', { name: 'Choose a model' });
+    await modelDialog.getByRole('textbox', { name: /search|find/i }).fill('packaging-fixture');
+    await modelDialog.locator('[data-model-key]').filter({ hasText: 'packaging-fixture' }).first().click();
+    await modelDialog.getByRole('button', { name: 'Use as default', exact: true }).click();
     await next.click();
     await expect(window.getByRole('heading', { name: 'Where does your work live?' })).toBeVisible();
     await expect(wizard.getByRole('button', { name: /Yours to use/ })).toBeDisabled();

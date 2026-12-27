@@ -9,7 +9,7 @@
  * `pi.live` (in the snapshot's docs) holds the in-flight generation and running tool slots.
  */
 import { REASONING_OFF } from './modelSelection';
-import { VERCEL_GATEWAY } from './modelGroups';
+import { VERCEL_GATEWAY, VERCEL_TOKEN_PASS } from './modelGroups';
 import { describeTurnFailure, readTurnFailure } from './turnFailure';
 import { imageContentDigest } from './imageIdentity';
 import type {
@@ -1135,7 +1135,7 @@ export const piModelsToModelList = (
         label: model.name ?? model.id,
         details: {
           name: model.name ?? model.id,
-          providerName: model.providerName ?? (model.provider === VERCEL_GATEWAY ? 'Vercel AI Gateway' : model.provider),
+          providerName: model.providerName ?? (model.provider === VERCEL_GATEWAY ? 'Vercel AI Gateway' : model.provider === VERCEL_TOKEN_PASS ? 'Vercel Token Pass' : model.provider),
           contextTokens: model.contextWindow,
           outputTokens: model.maxTokens,
           costInput: model.cost?.input,

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import {
   buildImageCommand,
   CONTAINER_ENTRYPOINT_SCRIPT,
+  containerImageTag,
   dataVolumeNameFor,
   DEFAULT_CONTAINER_CPUS,
   DEFAULT_CONTAINER_MEMORY_MB,
@@ -61,6 +62,26 @@ export type CreateContainerRequest = {
   memoryMb?: number;
   lifetime?: ContainerLifetime;
   passthrough?: ContainerCredentialPassthrough;
+};
+
+export type ContainerProgressEvent = {
+  step: string;
+  detail?: string;
+  kind?: 'step' | 'log';
+};
+
+export type HostProviderCandidate = {
+  id: string;
+  type: 'api_key' | 'oauth';
+  source: 'local' | 'env' | 'opencode';
+  envVar?: string;
+};
+
+export type CopyHostProvidersResult = {
+  ok: boolean;
+  copied: string[];
+  failed: Array<{ id: string; message: string }>;
+  message?: string;
 };
 
 export type CreateContainerResult =
@@ -462,7 +483,8 @@ export class ContainerManager {
   }
 
   private async ensureLinuxKilnBinary(
-    forceRefresh = false
+    forceRefresh = false,
+    onProgress?: (event: ContainerProgressEvent) => void
   ): Promise<{ binaryPath: string; filename: string; versionTag: string; platform?: ContainerPlatform }> {
     const hostArch: 'arm64' | 'x64' = this.host.arch === 'arm64' ? 'arm64' : 'x64';
     const bundledArch: 'arm64' | 'x64' =
@@ -477,6 +499,7 @@ export class ContainerManager {
       this.opts.bundledLinuxBinaryPath &&
       fs.existsSync(this.opts.bundledLinuxBinaryPath)
     ) {
+      onProgress?.({ step: 'Using bundled Kiln Linux binary.', kind: 'step' });
       return {
         binaryPath: this.opts.bundledLinuxBinaryPath,
         filename: `tinder-linux-${hostArch}`,
@@ -491,9 +514,11 @@ export class ContainerManager {
     const nativeFilename = `tinder-linux-${hostArch}`;
     const nativeCachedPath = path.join(cacheDir, `${nativeFilename}-${versionTag}`);
     if (!forceRefresh && fs.existsSync(nativeCachedPath)) {
+      onProgress?.({ step: `Using cached ${nativeFilename}.`, kind: 'step' });
       return { binaryPath: nativeCachedPath, filename: nativeFilename, versionTag };
     }
 
+    onProgress?.({ step: 'Fetching Kiln Linux release checksums…', kind: 'step' });
     const base = validateReleaseBaseUrl(this.opts.releaseBaseUrl ?? DEFAULT_RELEASE_DOWNLOAD_BASE);
     const sumsRes = await this.fetchImpl(`${base}/SHA256SUMS-linux.txt`, {
       signal: AbortSignal.timeout(20_000),
@@ -529,10 +554,12 @@ export class ContainerManager {
       const existingBytes = fs.readFileSync(cachedPath);
       const existingHash = createHash('sha256').update(existingBytes).digest('hex').toLowerCase();
       if (existingHash === expectedHash) {
+        onProgress?.({ step: `Verified cached ${filename}.`, kind: 'step' });
         return { binaryPath: cachedPath, filename, versionTag, ...(platform ? { platform } : {}) };
       }
     }
 
+    onProgress?.({ step: `Downloading ${filename}…`, kind: 'step' });
     const binRes = await this.fetchImpl(`${base}/${filename}`, { signal: AbortSignal.timeout(120_000) });
     if (!binRes.ok) {
       throw new Error(
@@ -546,6 +573,7 @@ export class ContainerManager {
         `Checksum verification failed for ${filename}. Ember refused to build the container image.`
       );
     }
+    onProgress?.({ step: `Verified SHA-256 checksum for ${filename}.`, kind: 'step' });
 
     const tmpPath = `${cachedPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
     try {
@@ -565,20 +593,27 @@ export class ContainerManager {
   private async ensureImage(
     runtime: ContainerRuntimeKind,
     preset: ContainerPreset,
-    forceRebuild = false
+    forceRebuild = false,
+    onProgress?: (event: ContainerProgressEvent) => void
   ): Promise<{ imageTag: string; versionTag: string; platform?: ContainerPlatform }> {
-    const { binaryPath, filename, versionTag, platform } = await this.ensureLinuxKilnBinary(forceRebuild);
+    const { binaryPath, filename, versionTag, platform } = await this.ensureLinuxKilnBinary(forceRebuild, onProgress);
     const archSuffix = platform === 'linux/amd64' && this.host.arch === 'arm64' ? '-amd64' : '';
-    const imageTag = `ember-kiln-${preset}${archSuffix}:${versionTag}`;
+    const imageTag = containerImageTag(preset, versionTag, archSuffix);
 
     if (!forceRebuild) {
+      onProgress?.({ step: `Checking for cached image ${imageTag}…`, kind: 'step' });
       const checkSpec = imageExistsCommand(runtime, imageTag);
       const exists = await this.runner(checkSpec.file, checkSpec.args, { timeoutMs: 10_000 });
       if (exists.code === 0 && exists.stdout.trim() !== '[]') {
+        onProgress?.({ step: `Reusing cached container image ${imageTag}.`, kind: 'step' });
         return { imageTag, versionTag, ...(platform ? { platform } : {}) };
       }
     }
 
+    onProgress?.({
+      step: `Building ${preset} container image with ${runtimeLabel(runtime)} (first build installs tools and takes 1–3 minutes)…`,
+      kind: 'step',
+    });
     const cacheDir = this.binaryCacheDir();
     fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     tightenPermissions(cacheDir, 0o700);
@@ -599,13 +634,17 @@ export class ContainerManager {
       fs.writeFileSync(containerfilePath, generateContainerfile(preset, filename), { mode: 0o644 });
 
       const buildSpec = buildImageCommand(runtime, imageTag, containerfilePath, buildDir, platform);
-      const built = await this.runner(buildSpec.file, buildSpec.args, { timeoutMs: 300_000 });
+      const built = await this.runner(buildSpec.file, buildSpec.args, {
+        timeoutMs: 600_000,
+        ...(onProgress ? { onLine: (line) => onProgress({ step: line, kind: 'log' }) } : {}),
+      });
       if (built.code !== 0) {
         const detail = (built.stderr || built.stdout).trim().split(/\r?\n/).slice(-3).join(' ');
         throw new Error(
           `Ember couldn’t build the ${preset} container image with ${runtimeLabel(runtime)}${detail ? ` (${detail.slice(0, 220)})` : ''}.`
         );
       }
+      onProgress?.({ step: `Container image ${imageTag} built.`, kind: 'step' });
     } finally {
       try {
         fs.rmSync(buildDir, { recursive: true, force: true });
@@ -746,13 +785,15 @@ export class ContainerManager {
 
   async create(
     request: CreateContainerRequest,
-    existingEndpoints: readonly PiEndpoint[]
+    existingEndpoints: readonly PiEndpoint[],
+    onProgress?: (event: ContainerProgressEvent) => void
   ): Promise<CreateContainerResult> {
     const label = String(request.label ?? '').trim();
     if (!label) {
       return { ok: false, message: 'Give your container a name before creating it.' };
     }
 
+    onProgress?.({ step: 'Checking container runtime…', kind: 'step' });
     const probe = await this.probe();
     const chosenRuntime = request.runtime ?? probe.readyRuntime ?? probe.recommendedRuntime;
     const runtimeInfo = probe.runtimes.find((r) => r.runtime === chosenRuntime);
@@ -795,9 +836,10 @@ export class ContainerManager {
 
     try {
       // 1. Build/ensure image first (can take minutes) before allocating port or creating volumes.
-      const { imageTag, versionTag, platform } = await this.ensureImage(chosenRuntime, preset);
+      const { imageTag, versionTag, platform } = await this.ensureImage(chosenRuntime, preset, false, onProgress);
 
       // 2. Pick a unique container name checking both saved endpoints and runtime state.
+      onProgress?.({ step: 'Choosing container name and loopback port…', kind: 'step' });
       const containerName = await this.pickUniqueContainerName(label, chosenRuntime, existingEndpoints);
       const dataVolume = dataVolumeNameFor(containerName);
       const workspaceVolume = workspaceVolumeNameFor(containerName);
@@ -807,6 +849,7 @@ export class ContainerManager {
       const token = generateToken();
 
       // 4. Create named volumes (checking exit codes for both).
+      onProgress?.({ step: `Creating isolated storage volumes (${containerName})…`, kind: 'step' });
       const volSpec = ensureVolumeCommand(chosenRuntime, dataVolume);
       const volRes = await this.runner(volSpec.file, volSpec.args, { timeoutMs: 20_000 });
       if (volRes.code !== 0) {
@@ -826,6 +869,7 @@ export class ContainerManager {
       }
 
       // 5. Seed volumes over stdin (zero plaintext secrets on host disk + fixes volume ownership).
+      onProgress?.({ step: 'Initializing container storage and access token…', kind: 'step' });
       const { stdinPayload, seeded } = await this.buildSeedPayload(token, passthrough);
       const seedSpec = seedContainerVolumesCommand({
         runtime: chosenRuntime,
@@ -848,6 +892,7 @@ export class ContainerManager {
       }
 
       // 6. Start the long-lived container.
+      onProgress?.({ step: `Starting ${containerName} on 127.0.0.1:${hostPort}…`, kind: 'step' });
       const runSpec = runContainerCommand({
         runtime: chosenRuntime,
         hostPlatform: this.host.platform,
@@ -874,6 +919,7 @@ export class ContainerManager {
       createdContainerName = containerName;
 
       // 7. Wait for Kiln to answer and prove token ownership via challenge-response.
+      onProgress?.({ step: 'Waiting for Kiln inside the container to answer…', kind: 'step' });
       const url = `http://127.0.0.1:${hostPort}`;
       const health = await waitForContainerHealth(
         url,
@@ -887,6 +933,7 @@ export class ContainerManager {
           `${containerName} started, but Kiln did not answer on ${url} within 25 seconds. Check container logs with \`${chosenRuntime === 'apple-container' ? 'container' : chosenRuntime === 'wsl-podman' ? 'wsl -- podman' : chosenRuntime} logs ${containerName}\` and try again.`
         );
       }
+      onProgress?.({ step: `${label} is running and ready.`, kind: 'step' });
 
       const containerConfig: ContainerEndpointConfig = {
         runtime: chosenRuntime,
@@ -1202,5 +1249,193 @@ export class ContainerManager {
         await this.runner(spec.file, spec.args, { timeoutMs: 15_000 }).catch(() => {});
       })
     );
+  }
+
+  private readHostCredentialMap(): Map<
+    string,
+    { candidate: HostProviderCandidate; credential: Record<string, unknown> }
+  > {
+    const HOST_PROVIDER_ALIASES: Record<string, string> = {
+      'fireworks-ai': 'fireworks',
+    };
+    const normalize = (id: string) => HOST_PROVIDER_ALIASES[id] ?? id;
+    const HOST_ENV_VARS: Record<string, readonly string[]> = {
+      opencode: ['OPENCODE_API_KEY'],
+      'opencode-go': ['OPENCODE_API_KEY'],
+      'vercel-ai-gateway': ['AI_GATEWAY_API_KEY'],
+      'vercel-token-pass': ['VERCEL_TOKEN_PASS_API_KEY'],
+      xai: ['XAI_API_KEY'],
+      openai: ['OPENAI_API_KEY'],
+      nvidia: ['NVIDIA_API_KEY'],
+      anthropic: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'],
+      'github-copilot': ['COPILOT_GITHUB_TOKEN'],
+      meta: ['META_API_KEY'],
+      openrouter: ['OPENROUTER_API_KEY'],
+      deepinfra: ['DEEPINFRA_API_KEY'],
+      deepseek: ['DEEPSEEK_API_KEY'],
+      google: ['GEMINI_API_KEY'],
+      fireworks: ['FIREWORKS_API_KEY'],
+      'kimi-coding': ['KIMI_CODING_API_KEY', 'KIMI_API_KEY'],
+      moonshotai: ['KIMI_API_KEY', 'MOONSHOT_API_KEY'],
+    };
+
+    const parseCredential = (
+      entry: unknown
+    ): { type: 'api_key' | 'oauth'; credential: Record<string, unknown> } | null => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+      const value = entry as Record<string, unknown>;
+      if ((value.type === 'api' || value.type === 'api_key') && typeof value.key === 'string' && value.key.trim()) {
+        return { type: 'api_key', credential: { type: 'api_key', key: value.key.trim() } };
+      }
+      if (
+        value.type === 'oauth' &&
+        typeof value.refresh === 'string' &&
+        typeof value.access === 'string' &&
+        typeof value.expires === 'number'
+      ) {
+        const { type: _type, ...rest } = value;
+        return { type: 'oauth', credential: { type: 'oauth', ...rest } };
+      }
+      return null;
+    };
+
+    const found = new Map<
+      string,
+      { candidate: HostProviderCandidate; credential: Record<string, unknown> }
+    >();
+
+    // 1. Saved local Ember credentials (~/.ember/auth.json or EMBER_DATA_DIR/auth.json)
+    try {
+      const localAuthPath = path.join(this.opts.emberHome, 'auth.json');
+      if (fs.existsSync(localAuthPath)) {
+        const parsed = JSON.parse(fs.readFileSync(localAuthPath, 'utf8')) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [rawId, entry] of Object.entries(parsed)) {
+            const id = normalize(rawId);
+            if (!id || id.startsWith('custom-') || id === 'orcarouter') continue;
+            const cred = parseCredential(entry);
+            if (!cred) continue;
+            found.set(id, {
+              candidate: { id, type: cred.type, source: 'local' },
+              credential: cred.credential,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore unreadable local auth file
+    }
+
+    // 2. Host environment keys (process.env)
+    for (const [providerId, envNames] of Object.entries(HOST_ENV_VARS)) {
+      if (found.has(providerId)) continue;
+      for (const envName of envNames) {
+        const raw = process.env[envName]?.trim();
+        if (raw) {
+          found.set(providerId, {
+            candidate: { id: providerId, type: 'api_key', source: 'env', envVar: envName },
+            credential: { type: 'api_key', key: raw },
+          });
+          break;
+        }
+      }
+    }
+
+    // 3. OpenCode credentials (~/.local/share/opencode/auth.json)
+    try {
+      const openCodePath = path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json');
+      if (fs.existsSync(openCodePath)) {
+        const parsed = JSON.parse(fs.readFileSync(openCodePath, 'utf8')) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [rawId, entry] of Object.entries(parsed)) {
+            const id = normalize(rawId);
+            if (!id || id.startsWith('custom-') || id === 'orcarouter' || found.has(id)) continue;
+            const cred = parseCredential(entry);
+            if (!cred) continue;
+            found.set(id, {
+              candidate: { id, type: cred.type, source: 'opencode' },
+              credential: cred.credential,
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore unreadable OpenCode auth file
+    }
+
+    return found;
+  }
+
+  /** Return metadata only (never secrets) for provider credentials present on this computer. */
+  discoverHostProviders(): HostProviderCandidate[] {
+    return [...this.readHostCredentialMap().values()].map((entry) => entry.candidate);
+  }
+
+  /**
+   * Copy selected host credentials (saved locally, environment keys, or OpenCode) directly into a
+   * local container Kiln over authenticated loopback HTTP — secrets never cross IPC to the renderer.
+   */
+  async copyHostProvidersToContainer(
+    targetEndpoint: PiEndpoint,
+    providerIds: readonly string[],
+    localEndpoint?: PiEndpoint | null
+  ): Promise<CopyHostProvidersResult> {
+    if (!targetEndpoint.container) {
+      return { ok: false, copied: [], failed: [], message: 'Choose a local container first.' };
+    }
+    const available = this.readHostCredentialMap();
+    const baseUrl = targetEndpoint.url.replace(/\/+$/, '');
+    const localBaseUrl = localEndpoint?.url?.replace(/\/+$/, '') ?? null;
+    const copied: string[] = [];
+    const failed: Array<{ id: string; message: string }> = [];
+
+    for (const rawId of providerIds) {
+      const id = String(rawId).trim();
+      if (!/^[a-z0-9][a-z0-9_-]{0,119}$/.test(id)) continue;
+      const entry = available.get(id);
+      if (!entry) {
+        failed.push({ id, message: 'No credential found on this computer.' });
+        continue;
+      }
+      try {
+        const res = await this.fetchImpl(`${baseUrl}/providers/${encodeURIComponent(id)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${targetEndpoint.token}`,
+          },
+          body: JSON.stringify(entry.credential),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) {
+          failed.push({ id, message: `${targetEndpoint.label} rejected this credential (${res.status}).` });
+          continue;
+        }
+        copied.push(id);
+        // If this came from OpenCode and local Kiln is running, also save it locally so both hosts stay ready.
+        if (entry.candidate.source === 'opencode' && localBaseUrl && localEndpoint?.token) {
+          await this.fetchImpl(`${localBaseUrl}/providers/${encodeURIComponent(id)}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${localEndpoint.token}`,
+            },
+            body: JSON.stringify(entry.credential),
+            signal: AbortSignal.timeout(5_000),
+          }).catch(() => {});
+        }
+      } catch {
+        failed.push({ id, message: `Couldn’t reach ${targetEndpoint.label}.` });
+      }
+    }
+
+    return {
+      ok: copied.length > 0 || failed.length === 0,
+      copied,
+      failed,
+      ...(copied.length === 0 && failed.length > 0
+        ? { message: failed[0].message }
+        : {}),
+    };
   }
 }

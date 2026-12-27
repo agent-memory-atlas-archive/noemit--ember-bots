@@ -234,6 +234,7 @@ const ROUTE_METHODS: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
   [/^\/local-runtimes\/ollama$/, ["GET", "PUT", "DELETE"]],
   [/^\/providers$/, ["GET"]],
   [/^\/providers\/import$/, ["POST"]],
+  [/^\/providers\/[^/]+\/test$/, ["POST"]],
   [/^\/providers\/[^/]+\/login$/, ["GET", "POST", "DELETE"]],
   [/^\/providers\/[^/]+$/, ["POST", "DELETE"]],
   [/^\/providers\/[^/]+\/login\/answer$/, ["POST"]],

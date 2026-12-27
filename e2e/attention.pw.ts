@@ -80,7 +80,8 @@ test('a custom chat colour follows its blob and background without recolouring i
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.ember.getSettings().then(s => s.avatarOverrides['session:pi:hearth::10']?.color))).toBe('#d25b87');
   const column = page.locator('main[data-session-key="pi:hearth::10"]');
-  await expect(column.locator('[data-agent-glow]')).toHaveAttribute('style', /rgb\(210, 91, 135\)/);
+  await expect(column).toHaveAttribute('style', /--bot-accent:\s*#d25b87/i);
+  await expect(column.locator('[data-agent-glow]')).toHaveCount(0);
   await expect(row.locator('svg [fill="#d25b87"]')).not.toHaveCount(0);
   const overrides = await page.evaluate(() => window.ember.getSettings().then(s => s.avatarOverrides));
   expect(Object.keys(overrides)).toEqual(['session:pi:hearth::10']);

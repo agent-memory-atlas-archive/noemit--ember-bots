@@ -1668,13 +1668,30 @@ ipcMain.handle('ember:containers:create', async (event, raw: unknown) => {
   const parsed = parseCreateContainerRequest(raw);
   if (!parsed.ok) return parsed;
   const snapshot = readEmberSettings().piEndpoints;
-  const result = await containerManager.create(parsed.request, snapshot);
+  const result = await containerManager.create(parsed.request, snapshot, (progress) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('ember:containers:progress', progress);
+    }
+  });
   if (!result.ok) return result;
   try {
     await mutatePiEndpoints((stored) => [
       ...stored.filter((entry) => entry.id !== result.endpoint.id),
       result.endpoint,
     ]);
+    // Enable YOLO mode by default for isolated sandbox containers (no host folder mounted).
+    if (!result.endpoint.container?.workspaceHostPath) {
+      const currentDefaults = readEmberSettings().instanceDefaults;
+      await applySettingsPatch({
+        instanceDefaults: {
+          ...currentDefaults,
+          [result.endpoint.id]: {
+            ...currentDefaults[result.endpoint.id],
+            bypass: true,
+          },
+        },
+      });
+    }
   } catch (error) {
     await containerManager.remove(result.endpoint, 'delete-all').catch(() => {});
     throw error;
@@ -1705,6 +1722,34 @@ ipcMain.handle('ember:containers:action', async (event, raw: unknown) => {
     await loadInstances(true);
   }
   return result.endpoint ? { ...result, endpoint: maskSingleEndpoint(result.endpoint) } : result;
+});
+
+ipcMain.handle('ember:containers:host-providers', async (event, raw: unknown) => {
+  assertTrustedSender(event);
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const endpointId = typeof input.endpointId === 'string' ? input.endpointId : '';
+  const endpoint = readEmberSettings().piEndpoints.find((entry) => entry.id === endpointId);
+  if (!endpoint || !endpoint.container) return [];
+  return containerManager.discoverHostProviders();
+});
+
+ipcMain.handle('ember:containers:copy-host-providers', async (event, raw: unknown) => {
+  assertTrustedSender(event);
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const endpointId = typeof input.endpointId === 'string' ? input.endpointId : '';
+  const providerIds = Array.isArray(input.providerIds)
+    ? input.providerIds.filter((item): item is string => typeof item === 'string').slice(0, 64)
+    : [];
+  const alsoSaveLocally = input.alsoSaveLocally === true;
+  const endpoints = readEmberSettings().piEndpoints;
+  const endpoint = endpoints.find((entry) => entry.id === endpointId);
+  if (!endpoint || !endpoint.container) {
+    return { ok: false, copied: [], failed: [], message: 'Could not find that container endpoint.' };
+  }
+  const localEndpoint = alsoSaveLocally
+    ? endpoints.find((entry) => entry.id === 'pi:local') ?? null
+    : null;
+  return containerManager.copyHostProvidersToContainer(endpoint, providerIds, localEndpoint);
 });
 
 ipcMain.handle('ember:containers:remove', async (event, raw: unknown) => {
@@ -2041,3 +2086,14 @@ app.on('before-quit', (event) => {
     } else app.quit();
   });
 });
+
+// Route POSIX termination signals through app.quit() so before-quit stops Ember-owned
+// containers and the bundled Kiln cleanly instead of leaving orphan background VMs.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (harnessQuitComplete) {
+      process.exit(0);
+    }
+    app.quit();
+  });
+}

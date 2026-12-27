@@ -696,6 +696,173 @@ describe('ProvidersSettings copy and credential removal UX', () => {
       await restore();
     }
   });
+
+  test('onboarding discovered providers show green checks, Validated/Errored non-buttons, Subscription naming, and Trash removal for failed env providers', async () => {
+    const testedPaths: string[] = [];
+
+    const { container, root, restore } = setupDom(async (_endpointId, path, init) => {
+      if (path === '/providers' && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            providers: [
+              { id: 'anthropic', name: 'Anthropic', credential: null, envVar: 'ANTHROPIC_API_KEY', signIn: null },
+              { id: 'openai-codex', name: 'OpenAI Codex', credential: 'oauth', signIn: null },
+              { id: 'google', name: 'Google', credential: null, signIn: null },
+            ],
+            default: null,
+            openCodeImportable: [{ id: 'google', name: 'Google', type: 'api_key' }],
+          },
+        };
+      }
+      if (path === '/providers/anthropic/test' && init?.method === 'POST') {
+        testedPaths.push(path);
+        return {
+          ok: true,
+          status: 200,
+          data: { ok: false, provider: 'anthropic', error: 'Anthropic rejected this credential. Check the key or sign in again.' },
+        };
+      }
+      if (path === '/providers/openai-codex/test' && init?.method === 'POST') {
+        testedPaths.push(path);
+        return {
+          ok: true,
+          status: 200,
+          data: { ok: true, provider: 'openai-codex', model: 'gpt-5' },
+        };
+      }
+      if (path === '/custom-providers') return { ok: true, status: 200, data: { providers: [] } };
+      if (path === '/local-runtimes/ollama') {
+        return {
+          ok: true,
+          status: 200,
+          data: { baseUrl: 'http://127.0.0.1:11434', defaultBaseUrl: 'http://127.0.0.1:11434', customAddress: false, running: false, hasModels: false, models: [] },
+        };
+      }
+      return { ok: false, status: 404 };
+    });
+
+    const discoveredIds = () => {
+      let section: DomEl | null = null;
+      container.walk((el) => {
+        if (!section && el.getAttribute('data-testid') === 'onboarding-discovered-providers') section = el;
+      });
+      const ids: string[] = [];
+      (section as DomEl | null)?.walk((el) => {
+        const id = el.getAttribute('data-provider-id');
+        if (id) ids.push(id);
+      });
+      return ids;
+    };
+
+    const validationSummaries: Array<{ id: string; discoveredCount: number; validatedCount: number; untestedCount: number; testingCount: number; failedCount: number }> = [];
+
+    try {
+      await React.act(async () => {
+        root.render(
+          <ProvidersSettings
+            onboarding
+            endpoints={[endpoint]}
+            instances={[instance]}
+            onValidationChange={(id, summary) => {
+              validationSummaries.push({ id, ...summary });
+            }}
+          />,
+        );
+        await flushMicrotasks();
+      });
+
+      // Initially both discovered providers are untested, so Test all is shown and validatedCount is 0.
+      expect(validationSummaries.at(-1)).toEqual({
+        id: 'pi:studio',
+        discoveredCount: 2,
+        validatedCount: 0,
+        untestedCount: 2,
+        testingCount: 0,
+        failedCount: 0,
+      });
+      expect(findButtonByText(container, 'Test all')).not.toBeNull();
+
+      // OpenCode import card is immediately visible even when providers are discovered.
+      const importRegion = findByAriaLabel(container, 'Import OpenCode credentials', 'region');
+      expect(importRegion).not.toBeNull();
+      expect(container.textContent).toContain('Optional: Import your logins and keys from OpenCode');
+
+      const findTestStatus = (value: string): DomEl | null => {
+        let found: DomEl | null = null;
+        container.walk((el) => {
+          if (!found && el.getAttribute('data-provider-test-status') === value) found = el;
+        });
+        return found;
+      };
+
+      // Subscription providers sort to the top ("OpenAI Subscription" before "Anthropic") with green checks.
+      expect(discoveredIds()).toEqual(['openai-codex', 'anthropic']);
+      expect(container.textContent).toContain('OpenAI Subscription');
+      expect(container.textContent).toContain('Subscription saved');
+      expect(container.textContent).not.toContain('OpenAI Codex');
+      const anthropicCheckBefore = findByAriaLabel(container, 'Anthropic configured')!;
+      expect(anthropicCheckBefore.getAttribute('data-provider-check')).toBe('ok');
+      expect(anthropicCheckBefore.getAttribute('class')).toContain('text-success');
+      expect(findByAriaLabel(container, 'Forget Anthropic')!.textContent).toBe('Forget');
+      expect(findByAriaLabel(container, 'Forget OpenAI Subscription')!.textContent).toBe('Forget');
+
+      // Passing test keeps green check, keeps order, and replaces Test button with non-button "Validated".
+      await React.act(async () => {
+        findByAriaLabel(container, 'Test OpenAI Subscription')!.click();
+        await flushMicrotasks();
+      });
+      expect(discoveredIds()).toEqual(['openai-codex', 'anthropic']);
+      expect(findByAriaLabel(container, 'OpenAI Subscription verified')!.getAttribute('data-provider-check')).toBe('ok');
+      expect(findByAriaLabel(container, 'Test OpenAI Subscription')).toBeNull();
+      const validatedStatus = findTestStatus('validated')!;
+      expect(validatedStatus.tagName).toBe('SPAN');
+      expect(validatedStatus.textContent).toBe('Validated');
+      expect(validationSummaries.at(-1)).toEqual({
+        id: 'pi:studio',
+        discoveredCount: 2,
+        validatedCount: 1,
+        untestedCount: 1,
+        testingCount: 0,
+        failedCount: 0,
+      });
+      expect(findButtonByText(container, 'Test all')).toBeNull();
+
+      // Failing test turns check red, replaces Test button with non-button "Errored", and keeps the provider in place.
+      await React.act(async () => {
+        findByAriaLabel(container, 'Test Anthropic')!.click();
+        await flushMicrotasks();
+      });
+      expect(discoveredIds()).toEqual(['openai-codex', 'anthropic']);
+      const anthropicCheckFailed = findByAriaLabel(container, 'Anthropic test failed')!;
+      expect(anthropicCheckFailed.getAttribute('data-provider-check')).toBe('failed');
+      expect(anthropicCheckFailed.getAttribute('class')).toContain('text-destructive');
+      expect(findByAriaLabel(container, 'Test Anthropic')).toBeNull();
+      const erroredStatus = findTestStatus('errored')!;
+      expect(erroredStatus.tagName).toBe('SPAN');
+      expect(erroredStatus.textContent).toBe('Errored');
+      expect(findAllRoles(container, 'alert').map((el) => el.textContent).join(' ')).toContain(
+        'Anthropic rejected this credential',
+      );
+
+      // Forget button removes the discovered provider from Discovered providers.
+      const forgetBtn = findByAriaLabel(container, 'Forget Anthropic')!;
+      expect(forgetBtn.tagName).toBe('BUTTON');
+      expect(forgetBtn.textContent).toBe('Forget');
+      await React.act(async () => {
+        forgetBtn.click();
+        await flushMicrotasks();
+      });
+      expect(discoveredIds()).toEqual(['openai-codex']);
+      expect(testedPaths).toEqual([
+        '/providers/openai-codex/test',
+        '/providers/anthropic/test',
+      ]);
+    } finally {
+      await restore();
+    }
+  });
 });
 
 describe('CustomProviders removal guards and error handling', () => {

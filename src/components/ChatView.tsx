@@ -1443,22 +1443,10 @@ function ChatView({
     stableOpenQuestionSource,
   });
 
-  /**
-   * The wash of colour behind the top-left corner.
-   *
-   * It is the session's **own** blob colour — the same value the avatar and the rail draw from — so a
-   * column is recognisable by temperature before you read its title. Kept deliberately faint: one
-   * very wide radial gradient, no blur filter (a 560px blurred layer is repainted on every scroll),
-   * and low alpha, so it reads as light in the room rather than a coloured panel. `blobColor` returns
-   * a `var(--blob-N)` reference, which is why `color-mix` can grade it without knowing the value.
-   */
   const connection = useComposerConnection(session ? seed : null, {
     detached: questionComposer.isChildTaskAnswer,
   });
   const activeBotColor = session && showSessionAvatar ? blobColor(blobStyle, identity ?? seed) : undefined;
-  const cornerTint = activeBotColor
-    ? `radial-gradient(125% 100% at -6% -8%, color-mix(in oklab, ${activeBotColor} 10%, transparent), transparent 56%)`
-    : undefined;
 
   const threadLinks = React.useMemo(() => {
     const targets = new Map((threadTargets ?? threadRows.map((row) => row.worker))
@@ -1527,17 +1515,6 @@ function ChatView({
         }
       }}
     >
-      {cornerTint ? (
-        // Its own layer, not a background on <main>: the transcript scrolls above it and must not
-        // carry the gradient along, and `pointer-events-none` keeps it out of every hit test.
-        <div
-          aria-hidden="true"
-          data-corner-tint=""
-          className="pointer-events-none absolute inset-x-0 top-0 h-[420px]"
-          data-agent-glow
-          style={{ backgroundImage: cornerTint }}
-        />
-      ) : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <AnimatePresence mode="popLayout" initial={connection.connected}>
         {session ? (
@@ -1796,7 +1773,6 @@ function ChatView({
               data-composer-surface
               style={session && showSessionAvatar && !questionComposer.isChildTaskAnswer ? {
                 '--composer-glow-color': blobColor(blobStyle, identity),
-                backgroundImage: `radial-gradient(ellipse at top left, color-mix(in oklab, ${blobColor(blobStyle, identity)} 10%, transparent), transparent 75%)`,
               } as React.CSSProperties : undefined}
               className="group/composer flex flex-col rounded-xl border bg-background"
             >

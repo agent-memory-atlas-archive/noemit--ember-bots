@@ -13,6 +13,7 @@ import { credentialEnvVar, discoverOpenCodeCredentials, hasEnvCredential, import
 import { clearProviderCatalog } from "../../models";
 import { loginSupport, unreachableQuestion, type LoginInput, type LoginState } from "../../login";
 import { ensureConditionalProviders } from "../../models";
+import { testProviderCredential } from "../../provider-test";
 import { computeHostUsage } from "../../usage";
 import {
   badRequest,
@@ -331,6 +332,24 @@ export const handleProviderRoutes = async (ctx: RouteContext): Promise<Response 
     );
     if (imported.length > 0) refreshModelCatalog("an import");
     return json({ imported });
+  }
+
+  if (path.startsWith("/providers/") && path.endsWith("/test")) {
+    const rawProviderId = decodeSegment(path.slice("/providers/".length, -"/test".length));
+    if (!rawProviderId) return badRequest("missing provider id");
+    if (request.method !== "POST") return noRoute(request.method, path, ["POST"]);
+    const normalized = normalizeProviderId(rawProviderId);
+    const providerId = models.getProvider(normalized) ? normalized : rawProviderId;
+    if (!models.getProvider(providerId)) return notFound("provider not found");
+    const result = await testProviderCredential({
+      models,
+      providerId,
+      preferredModel: defaultAgent.model,
+      refreshProvider: async (id) => {
+        await runLiveModelRefresh([id], AbortSignal.timeout(8_000));
+      },
+    });
+    return json(result);
   }
 
   if (path.startsWith("/providers/") && (request.method === "POST" || request.method === "DELETE")) {

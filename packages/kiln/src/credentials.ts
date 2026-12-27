@@ -38,6 +38,7 @@ export const PROVIDER_ENV_VARS: Readonly<Record<string, readonly string[]>> = {
   opencode: ["OPENCODE_API_KEY"],
   "opencode-go": ["OPENCODE_API_KEY"],
   "vercel-ai-gateway": ["AI_GATEWAY_API_KEY"],
+  "vercel-token-pass": ["VERCEL_TOKEN_PASS_API_KEY"],
   xai: ["XAI_API_KEY"],
   openai: ["OPENAI_API_KEY"],
   nvidia: ["NVIDIA_API_KEY"],

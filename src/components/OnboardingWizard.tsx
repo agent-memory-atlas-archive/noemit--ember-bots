@@ -1,16 +1,18 @@
 import type { ProjectUsage } from '../lib/projectUsage';
 import * as React from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
-import { ArrowRight, Check, CircleAlert, FolderOpen, KeyRound, Loader2, PlugZap, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, ChevronDown, CircleAlert, Cpu, FolderOpen, KeyRound, Loader2, PlugZap, RefreshCw, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import OnboardingPrivacy from './OnboardingPrivacy';
 import OnboardingUpdates from './OnboardingUpdates';
 import { useDesktopUpdateSnapshot } from '../hooks/useDesktopUpdateSnapshot';
 import Blob from '../blob/Blob';
-import { blobColor } from '../blob/color';
-import { piLoadDirectories, type PiProviderInfo } from '../piApi';
+import { AVATAR_COLOR_COUNT } from '../blob/contrast';
+import { seedIdentity } from '../blob/seed';
+import { piLoadDirectories, piLoadProviders, type PiProviderInfo } from '../piApi';
 import type { ModelList } from '../api';
-import ProvidersSettings from './ProvidersSettings';
+import ProvidersSettings, { type ProviderTestState, type ProviderValidationSummary } from './ProvidersSettings';
 import ProjectPicker, { directoryName } from './ProjectPicker';
 import { withInstanceDefaultModel } from '@/lib/instanceDefaultModel';
 import { cn } from '@/lib/utils';
@@ -18,6 +20,7 @@ import { groupOnboardingModels } from '@/lib/onboardingModels';
 import {
   connectedRemote,
   firstIncompleteStep,
+  isLocalKiln,
   onboardingModelReady,
   FREE_MODEL_TIP,
   setupComplete,
@@ -28,8 +31,10 @@ import {
   type OnboardingStep,
   type OnboardingStepId,
 } from '@/lib/onboarding';
-import { modelRefKey } from '../types';
-import type { EmberSettings, EmberSettingsPatch, InstanceDefaults, Instance, PiEndpoint } from '../types';
+import { DEFAULT_MODEL, modelRefKey } from '../types';
+import type { BlobStyle, EmberSettings, EmberSettingsPatch, InstanceDefaults, Instance, PiEndpoint } from '../types';
+
+const LazyModelPicker = React.lazy(() => import('./ModelPicker'));
 
 type Props = {
   open: boolean;
@@ -56,10 +61,16 @@ const stepIcon = (id: OnboardingStepId) => {
   switch (id) {
     case 'welcome':
       return Sparkles;
+    case 'setup':
+      return PlugZap;
     case 'connection':
       return PlugZap;
+    case 'hosts':
+      return Cpu;
     case 'providers':
       return KeyRound;
+    case 'model':
+      return Cpu;
     case 'first-agent':
       return FolderOpen;
     case 'updates':
@@ -95,11 +106,42 @@ export default function OnboardingWizard({
   initialStepOverride,
 }: Props) {
   const { supportsChecks } = useDesktopUpdateSnapshot();
-  const [setupRole, setSetupRole] = React.useState<OnboardingSetupRole>('local');
+  const canContainer =
+    typeof window !== 'undefined' &&
+    window.ember?.capabilities?.containerManagement === true &&
+    typeof window.ember?.createContainerKiln === 'function';
+  const [setupRole, setSetupRole] = React.useState<OnboardingSetupRole>(() =>
+    canContainer && (startAtWelcome || initialStepOverride === 'setup') ? 'container' : 'local'
+  );
   const [remoteId, setRemoteId] = React.useState<string>();
+  const [containerEndpoint, setContainerEndpoint] = React.useState<PiEndpoint | null>(null);
+  const [containerNotice, setContainerNotice] = React.useState<string>('');
+  const [sandboxName, setSandboxName] = React.useState('Sandbox');
+  const [localName, setLocalName] = React.useState('This computer');
+  const [hostsReviewed, setHostsReviewed] = React.useState(false);
   const remote = setupRole === 'remote';
-  const host = remote ? connectedRemote(remoteId, endpoints, instances) : undefined;
-  const target = remote ? host?.id ?? null : initialState.targetInstanceId;
+  const isContainer = setupRole === 'container';
+  const effectiveEndpoints = React.useMemo(
+    () =>
+      containerEndpoint && !endpoints.some((endpoint) => endpoint.id === containerEndpoint.id)
+        ? [...endpoints, containerEndpoint]
+        : endpoints,
+    [endpoints, containerEndpoint]
+  );
+  const host = remote ? connectedRemote(remoteId, effectiveEndpoints, instances) : undefined;
+  const containerHost = isContainer && containerEndpoint
+    ? instances.find(
+        (instance) =>
+          instance.id === containerEndpoint.id &&
+          instance.kind === 'pi' &&
+          instance.status === 'ready'
+      )
+    : undefined;
+  const target = remote
+    ? host?.id ?? null
+    : isContainer
+      ? containerHost?.id ?? null
+      : initialState.targetInstanceId;
   const state = { ...initialState, targetInstanceId: target };
   const models = React.useMemo(() => modelsByInstance[target ?? '']?.models ?? [], [modelsByInstance, target]);
   const steps = stepsFor(state, supportsChecks, setupRole);
@@ -107,6 +149,7 @@ export default function OnboardingWizard({
   const [active, setActive] = React.useState<OnboardingStepId>(initialStep);
   const [retrying, setRetrying] = React.useState(false);
   const returnFocus = React.useRef<HTMLElement | null>(null);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
   const activeStepButton = React.useRef<HTMLButtonElement | null>(null);
   const marks = stepStates(state, remote ? null : localProblem);
   const [projectChoice, setProjectChoice] = React.useState<{ instanceId: string | null; directory: string }>({ instanceId: null, directory: '' });
@@ -114,6 +157,8 @@ export default function OnboardingWizard({
   const setProject = (directory: string) => setProjectChoice({ instanceId: target, directory });
   const defaultModel = target ? instanceDefaults[target]?.model : undefined;
   const [providerCatalog, setProviderCatalog] = React.useState<{ id: string; providers: PiProviderInfo[] } | null>(null);
+  const [providerTestStates, setProviderTestStates] = React.useState<Record<string, Record<string, ProviderTestState>>>({});
+  const [providerValidation, setProviderValidation] = React.useState<Record<string, ProviderValidationSummary>>({});
   const targetInstance = instances.find((instance) => instance.id === target);
   const kind = targetInstance?.kind;
   const ready = targetInstance?.status === 'ready';
@@ -126,29 +171,46 @@ export default function OnboardingWizard({
     () => groupedModels.flatMap((group) => group.models),
     [groupedModels]
   );
+  const hasExternalProvider = models.some((model) => model.providerID === 'ollama' || model.providerID === 'lmstudio');
   const providersReady = Boolean(target && targetInstance?.status === 'ready' && (
     (providerCatalog?.id === target && providerCatalog.providers.some((provider) => provider.credential || provider.envVar || provider.custom)) ||
-    models.some((model) => model.providerID === 'ollama' || model.providerID === 'lmstudio') ||
+    hasExternalProvider ||
     targetInstance?.kind !== 'pi'
   ));
   const modelReady = providersReady && onboardingModelReady(defaultModel, visibleModels);
+  const validation = target ? providerValidation[target] : undefined;
+  const hasVisibleProviders = providersReady && (validation ? validation.discoveredCount > 0 : true);
+  const providerValidationReady =
+    hasVisibleProviders &&
+    (targetInstance?.kind !== 'pi' || (validation?.validatedCount ?? 0) > 0);
   const workspace = target ? instanceDefaults[target]?.workspaceDirectory : undefined;
   const [location, setLocation] = React.useState<{ id: string; saved?: string; folder?: string }>();
   const checked = location && location.id === target && location.saved === workspace ? location : undefined;
   const folder = checked?.folder;
   const workspaceReady = Boolean(folder && workspace === folder);
-  const connected = ready && (!remote || Boolean(host && state.loadedSessionLists.includes(host.id)));
+  const connected = remote
+    ? Boolean(ready && host && state.loadedSessionLists.includes(host.id))
+    : isContainer
+      ? Boolean(containerHost)
+      : ready;
   const complete = setupComplete(setupRole, connected, modelReady, workspaceReady);
   const canDismiss = !startAtWelcome || complete;
-  const dismiss = () => onDismiss(connected ? host?.id : undefined);
+  const dismiss = () => onDismiss(connected ? (host?.id ?? containerHost?.id) : undefined);
   const [saving, setSaving] = React.useState(false);
   const [saveFailed, setSaveFailed] = React.useState(false);
-  const [catalogOpen, setCatalogOpen] = React.useState(false);
-  const [editingModel, setEditingModel] = React.useState(false);
-  const modelSelect = React.useRef<HTMLSelectElement>(null);
-  const showModel = providersReady && (!modelReady || editingModel);
+  const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
+  const modelSelect = React.useRef<HTMLButtonElement>(null);
+  const showModel = providersReady && !modelReady;
   React.useEffect(() => {
-    if (active === 'providers' && showModel) {
+    if (!open || !target || !ready || kind !== 'pi' || providerCatalog?.id === target) return;
+    let current = true;
+    void piLoadProviders(target).then((loaded) => {
+      if (current && loaded) setProviderCatalog({ id: target, providers: loaded.providers });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [open, target, ready, kind, providerCatalog?.id]);
+  React.useEffect(() => {
+    if (active === 'model' && showModel) {
       modelSelect.current?.focus({ preventScroll: true });
       modelSelect.current?.parentElement?.scrollIntoView({ block: 'start' });
     }
@@ -169,8 +231,14 @@ export default function OnboardingWizard({
     });
     return () => { current = false; };
   }, [active, target, kind, ready, workspace, checked]);
+  if (remote) marks.connection = connected ? { kind: 'done' } : { kind: 'pending' };
+  if (isContainer) {
+    marks.connection = containerHost ? { kind: 'done' } : { kind: 'pending' };
+    marks.hosts = hostsReviewed ? { kind: 'done' } : { kind: 'pending' };
+  }
   if (updateCheckConsent === 'allowed' || updateCheckConsent === 'declined') marks.updates = { kind: 'done' };
-  if (modelReady) marks.providers = { kind: 'done' };
+  if (providerValidationReady) marks.providers = { kind: 'done' };
+  if (modelReady) marks.model = { kind: 'done' };
   if (workspaceReady) marks['first-agent'] = { kind: 'done' };
 
   const hasOpened = React.useRef(false);
@@ -189,22 +257,57 @@ export default function OnboardingWizard({
   if (!open) return null;
 
   // If Retry brings the local Kiln back, its recovery step disappears.
-  const current = active === 'connection' && !remote && state.localReady ? 'providers' : active;
+  const current = active === 'connection' && setupRole === 'local' && state.localReady ? 'providers' : active;
   const index = Math.max(0, steps.findIndex((step) => step.id === current));
   const step = steps[index] ?? steps[0];
   const last = index === steps.length - 1;
+  const localEndpoint = effectiveEndpoints.find((entry) => entry.id === 'pi:local') ?? null;
+  const localInstance = instances.find((instance) => isLocalKiln(instance));
+  const localHostReady = Boolean(localInstance && localInstance.status === 'ready');
+  const namingHosts = step.id === 'hosts';
+  const hostNamesValid = Boolean(sandboxName.trim() && localName.trim());
+
   const allowed = (id: OnboardingStepId) => {
-    if (id === 'welcome' || id === 'connection') return true;
-    if (id === 'providers') return ready;
+    if (id === 'welcome' || id === 'setup' || id === 'connection') return true;
+    if (id === 'hosts') return Boolean(containerHost);
+    if (id === 'providers') return isContainer ? Boolean(containerHost && hostNamesValid) : ready;
+    if (id === 'model') return providerValidationReady;
     if (id === 'first-agent') return modelReady;
     return complete;
   };
   const choosingFolder = step.id === 'first-agent';
   const following = steps[index + 1];
   const canAdvance = !saving && (choosingFolder ? modelReady && !!folder :
+    namingHosts ? Boolean(containerHost && hostNamesValid) :
     following ? allowed(following.id) : complete);
   const next = async () => {
     if (!canAdvance) return;
+    if (namingHosts && containerEndpoint) {
+      const nextSandbox = sandboxName.trim() || containerEndpoint.label;
+      const nextLocal = localName.trim() || 'This computer';
+      const sandboxChanged = nextSandbox !== containerEndpoint.label;
+      const currentLocalLabel = localEndpoint?.label ?? localInstance?.label ?? 'This computer';
+      const localChanged = nextLocal !== currentLocalLabel;
+      if (sandboxChanged || localChanged) {
+        setSaving(true);
+        try {
+          let updatedEndpoints = effectiveEndpoints.map((entry) => {
+            if (entry.id === containerEndpoint.id) return { ...entry, label: nextSandbox };
+            if (entry.id === 'pi:local' && localChanged) return { ...entry, label: nextLocal };
+            return entry;
+          });
+          if (sandboxChanged && !updatedEndpoints.some((entry) => entry.id === containerEndpoint.id)) {
+            updatedEndpoints = [...updatedEndpoints, { ...containerEndpoint, label: nextSandbox }];
+          }
+          await onChange({ piEndpoints: updatedEndpoints });
+          setContainerEndpoint((prev) => (prev ? { ...prev, label: nextSandbox } : prev));
+          onRefreshInstances();
+        } finally {
+          setSaving(false);
+        }
+      }
+      setHostsReviewed(true);
+    }
     if (choosingFolder && target && folder && !workspaceReady) {
       setSaving(true);
       setSaveFailed(false);
@@ -234,6 +337,7 @@ export default function OnboardingWizard({
       }}
     >
       <DialogPrimitive.Content
+        ref={contentRef}
         aria-modal="true"
         aria-labelledby="onboarding-title"
         data-testid="onboarding"
@@ -241,10 +345,12 @@ export default function OnboardingWizard({
           if (!canDismiss) event.preventDefault();
         }}
         onInteractOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           if (typeof document !== 'undefined') {
             returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           }
+          event.preventDefault();
+          contentRef.current?.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -256,105 +362,139 @@ export default function OnboardingWizard({
         }}
         className="fixed inset-0 z-50 isolate overflow-hidden bg-background text-base outline-none"
       >
+        <DialogPrimitive.Title id="onboarding-title" className="sr-only">
+          Setting up Ember Bots
+        </DialogPrimitive.Title>
         <DialogPrimitive.Description asChild>
-          <span className="sr-only">Set up Ember here or connect to your bots on another computer or container.</span>
+          <span className="sr-only">Set up Ember Bots here or connect to your bots on another computer or container.</span>
         </DialogPrimitive.Description>
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
-          style={{ backgroundImage: `radial-gradient(ellipse at 100% 0%, color-mix(in oklab, ${blobColor('lava', 'onboarding-fireglow')} 10%, transparent), transparent 55%), radial-gradient(ellipse at 0% 100%, color-mix(in oklab, ${blobColor('crystal', 'onboarding-crystalglow')} 10%, transparent), transparent 50%)` }}>
-          <div
-            data-testid="onboarding-lava-glow"
-            className="absolute -right-24 -top-24 size-[400px] rotate-12 rounded-full opacity-15"
-            style={{
-              backgroundImage: `radial-gradient(circle at 46% 52%, color-mix(in oklab, ${blobColor('lava', 'onboarding-fireglow')} 65%, #fbbf24), color-mix(in oklab, ${blobColor('lava', 'onboarding-fireglow')} 80%, #ea580c) 38%, transparent 70%)`,
-            }}
-          />
-          <div className="absolute -bottom-24 -left-20 -rotate-12 opacity-10 blur-[40px]">
-            <Blob style="crystal" seed="onboarding-crystalglow" size={340} mood="idle" interactive={false} />
-          </div>
-        </div>
         <div data-testid="onboarding-surface" className="flex h-full w-full flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border/60 bg-background/65 px-4 py-3.5 backdrop-blur-xl md:flex-nowrap md:gap-4 md:px-6 md:py-[26px]">
-            <DialogPrimitive.Title id="onboarding-title" className="text-base font-semibold">
-              Setting up Ember Bots
-            </DialogPrimitive.Title>
-            <div className="flex items-center gap-2">
+          {step.id !== 'welcome' ? (
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-b border-border/60 bg-background pl-4 pr-6 pb-3.5 pt-7 md:flex-nowrap md:gap-4 md:pl-6 md:pr-10 md:pb-[26px] md:pt-[42px]">
               <span className="text-base text-muted-foreground">
                 Step {index + 1} of {steps.length}
               </span>
-              <Button variant="ghost" onClick={dismiss} disabled={!canDismiss || saving} title={!canDismiss ? (remote ? 'Connect to Ember before finishing setup' : 'Choose a model and workspace before finishing setup') : undefined}>
-                Skip for now
-              </Button>
             </div>
-          </div>
+          ) : null}
 
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
             {/* The plan, not tabs: a tick means done, a dot means not yet, and a warning is the one
-                step whose failure changes what the rest of the list means. */}
-            <ol
-              className="flex w-full flex-none flex-row gap-1.5 overflow-x-auto border-b border-border/60 bg-background/45 px-3 py-2 backdrop-blur-xl md:w-[240px] md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-hidden md:border-r md:border-b-0 md:p-3 lg:w-[260px]"
-              aria-label="Setup steps"
-            >
-              {steps.map((entry: OnboardingStep, position) => {
-                const mark = marks[entry.id];
-                const Icon = stepIcon(entry.id);
-                const current = entry.id === step.id;
-                return (
-                  <li key={entry.id} className="flex-none md:w-full">
-                    <button
-                      ref={current ? activeStepButton : undefined}
-                      type="button"
-                      disabled={saving || ((startAtWelcome || remote) && !allowed(entry.id))}
-                      onClick={() => setActive(entry.id)}
-                      aria-current={current ? 'step' : undefined}
-                      className={cn(
-                        'flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-left transition-colors disabled:opacity-55 md:w-full md:items-start md:whitespace-normal md:rounded-md md:px-2',
-                        current ? 'bg-muted' : 'hover:bg-background/60'
-                      )}
-                    >
-                      <span className="flex-none md:mt-0.5">
-                        {mark.kind === 'done' ? (
-                          <Check className="size-3.5 text-success" />
-                        ) : mark.kind === 'failed' ? (
-                          <CircleAlert className="size-3.5 text-destructive" />
-                        ) : (
-                          <Icon className={cn('size-3.5', current ? 'text-foreground' : 'text-muted-foreground')} />
+                step whose failure changes what the rest of the list means. Shown after the first choice. */}
+            {step.id !== 'welcome' && step.id !== 'setup' ? (
+              <ol
+                className="flex w-full flex-none flex-row gap-1.5 overflow-x-auto border-b border-border/60 bg-background px-3 py-2 md:w-[240px] md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-hidden md:border-r md:border-b-0 md:p-3 lg:w-[260px]"
+                aria-label="Setup steps"
+              >
+                {steps.map((entry: OnboardingStep, position) => {
+                  const mark = marks[entry.id];
+                  const Icon = stepIcon(entry.id);
+                  const current = entry.id === step.id;
+                  return (
+                    <li key={entry.id} className="flex-none md:w-full">
+                      <button
+                        ref={current ? activeStepButton : undefined}
+                        type="button"
+                        disabled={saving || ((startAtWelcome || remote) && !allowed(entry.id))}
+                        onClick={() => setActive(entry.id)}
+                        aria-current={current ? 'step' : undefined}
+                        className={cn(
+                          'flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-left transition-colors disabled:opacity-55 md:w-full md:items-center md:whitespace-normal md:rounded-md md:px-2.5 md:py-2',
+                          current ? 'bg-muted' : 'hover:bg-background/60'
                         )}
-                      </span>
-                      <span className="flex min-w-0 flex-col">
-                        <span className={cn('text-base', current ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                      >
+                        <span className="flex-none">
+                          {mark.kind === 'done' ? (
+                            <Check className="size-3.5 text-success" />
+                          ) : mark.kind === 'failed' ? (
+                            <CircleAlert className="size-3.5 text-destructive" />
+                          ) : (
+                            <Icon className={cn('size-3.5', current ? 'text-foreground' : 'text-muted-foreground')} />
+                          )}
+                        </span>
+                        <span className={cn('min-w-0 text-base', current ? 'font-medium text-foreground' : 'text-muted-foreground')}>
                           {position + 1}. {entry.title}
                         </span>
-                        <span className="hidden text-base leading-snug text-muted-foreground md:block">{entry.summary}</span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : null}
 
             <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background/50">
               <div key={step.id} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7">
                 {step.id === 'welcome' ? (
-                  <Welcome
-                    setupRole={setupRole}
-                    onSelectRole={(role) => setSetupRole(role)}
-                  />
+                  <Welcome />
+                ) : null}
+
+                {step.id === 'setup' ? (
+                  <div className="mx-auto max-w-3xl">
+                    <SetupChoice
+                      setupRole={setupRole}
+                      canContainer={canContainer}
+                      onSelectRole={(role) => setSetupRole(role)}
+                    />
+                  </div>
                 ) : null}
 
                 {step.id === 'connection' && remote ? (
                   <RemoteConnection
-                    selected={endpoints.find(endpoint => endpoint.id === remoteId)}
+                    selected={effectiveEndpoints.find(endpoint => endpoint.id === remoteId)}
                     host={host}
                     loaded={connected}
                     onSelect={setRemoteId}
-                    endpoints={endpoints}
+                    endpoints={effectiveEndpoints}
                     instances={instances}
                     onChange={onChange}
                     onRefresh={onRefreshInstances}
                   />
                 ) : null}
 
-                {step.id === 'connection' && !remote ? (
+                {step.id === 'connection' && isContainer ? (
+                  <ContainerConnection
+                    selected={containerEndpoint}
+                    host={containerHost}
+                    notice={containerNotice}
+                    endpoints={effectiveEndpoints}
+                    instances={instances}
+                    onSelect={(endpoint, message) => {
+                      setContainerEndpoint(endpoint);
+                      setContainerNotice(message);
+                      if (endpoint) {
+                        setSandboxName(endpoint.label);
+                        setLocalName(localEndpoint?.label ?? localInstance?.label ?? 'This computer');
+                        if (!endpoint.container?.workspaceHostPath && instanceDefaults[endpoint.id]?.bypass !== true) {
+                          void onChange({
+                            instanceDefaults: {
+                              ...instanceDefaults,
+                              [endpoint.id]: {
+                                ...instanceDefaults[endpoint.id],
+                                bypass: true,
+                              },
+                            },
+                          });
+                        }
+                        onRefreshInstances();
+                      }
+                    }}
+                  />
+                ) : null}
+
+                {step.id === 'hosts' && isContainer ? (
+                  <ContainerAndLocalHosts
+                    sandboxName={sandboxName}
+                    localName={localName}
+                    onSandboxNameChange={setSandboxName}
+                    onLocalNameChange={setLocalName}
+                    sandboxReady={Boolean(containerHost)}
+                    localReady={localHostReady}
+                    localProblem={localProblem}
+                    retryingLocal={retrying}
+                    onRetryLocal={retry}
+                  />
+                ) : null}
+
+                {step.id === 'connection' && setupRole === 'local' ? (
                   <LocalRecovery
                     problem={localProblem}
                     retrying={retrying}
@@ -363,76 +503,149 @@ export default function OnboardingWizard({
                   />
                 ) : null}
 
-                {step.id === 'providers' && modelReady && !editingModel ? (
-                  <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
-                    <Check className="size-5 text-success" />
-                    <div className="mr-auto min-w-0">
-                      <p className="text-sm text-muted-foreground">{groupedModels.find(group => group.providerId === defaultModel?.providerID)?.label}</p>
-                      <strong>{visibleModels.find(m => modelRefKey(m) === modelRefKey(defaultModel!))?.label}</strong>
-                    </div>
-                    <Button variant="secondary" onClick={() => setEditingModel(true)}>Change model</Button>
-                  </div>
-                ) : null}
-                {step.id === 'providers' && showModel ? (
-                  <div className="mb-6 flex flex-col gap-3 rounded-xl border border-border/80 bg-card/60 p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor="onboarding-default-model" className="text-base font-semibold">
-                        Default model for {targetInstance?.id === 'pi:local' ? 'this computer' : targetInstance?.label ?? 'this computer'}
-                      </label>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="shrink-0 text-muted-foreground hover:text-foreground"
-                        onClick={() => { if (target) onRefreshModels(target); }}
-                        disabled={!target}
-                      >
-                        <RefreshCw className="size-3.5" />
-                        Refresh models
-                      </Button>
-                    </div>
-                    <p className="text-base text-muted-foreground">New bots on this computer will start with this model. Existing bots keep their models.</p>
-                    <select
-                      ref={modelSelect}
-                      id="onboarding-default-model"
-                      className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base shadow-xs transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                      value={defaultModel ? modelRefKey(defaultModel) : ''}
-                      onChange={(event) => {
-                        const model = models.find((entry) => modelRefKey(entry) === event.target.value);
-                        if (!target || !model) return;
-                        setEditingModel(false);
-                        setCatalogOpen(false);
-                        onChange({ instanceDefaults: { ...instanceDefaults, [target]: withInstanceDefaultModel(instanceDefaults[target], model) } });
-                      }}
-                    >
-                      <option value="" disabled>Choose a default model</option>
-                      {defaultModel && !modelReady ? <option value={modelRefKey(defaultModel)} disabled>{modelRefKey(defaultModel)} (unavailable)</option> : null}
-                      {groupedModels.map((group) => (
-                        <optgroup key={group.providerId} label={group.label}>
-                          {group.models.map((model) => (
-                            <option key={modelRefKey(model)} value={modelRefKey(model)}>
-                              {model.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    {!modelReady ? <p className="text-base text-muted-foreground">Choose an available model, then select Continue. If a model is missing, refresh models or connect another provider below.</p> : null}
-                  </div>
-                ) : null}
-
                 {step.id === 'providers' ? (
                   !target ? (
                     <div className="mb-6 flex max-w-xl flex-col items-start gap-3 text-muted-foreground" data-testid="onboarding-providers-disconnected">
                       <h3 className="text-base font-semibold text-foreground">Connect a Kiln first</h3>
                       <p className="leading-relaxed">
-                        Kiln isn’t connected yet, so Ember can’t list providers or models here. Retry the included Kiln on this computer or connect another host in Where to run Kiln.
+                        Kiln isn’t connected yet, so Ember Bots can’t list providers or models here. Retry the included Kiln on this computer or connect another host in Where to run Kiln.
                       </p>
                       <Button variant="secondary" onClick={() => setActive('connection')}>Where to run Kiln</Button>
                     </div>
                   ) : (
-                    <Providers instanceDefaults={instanceDefaults} state={state} endpoints={endpoints} instances={instances} onRefreshInstances={onRefreshInstances} onRefreshModels={onRefreshModels} onProviderCatalog={(id, providers) => setProviderCatalog({ id, providers })} providersReady={providersReady}
-                      collapsed={modelReady && !catalogOpen} onExpand={() => setCatalogOpen(true)}
-                      onConnected={() => setEditingModel(true)} />
+                    <Providers
+                      instanceDefaults={instanceDefaults}
+                      state={state}
+                      endpoints={effectiveEndpoints}
+                      instances={instances}
+                      isContainer={isContainer}
+                      onRefreshInstances={onRefreshInstances}
+                      onRefreshModels={onRefreshModels}
+                      onProviderCatalog={(id, providers) => setProviderCatalog({ id, providers })}
+                      initialTestStates={target ? providerTestStates[target] : undefined}
+                      onTestStatesChange={(id, states) => setProviderTestStates((prev) => (prev[id] === states ? prev : { ...prev, [id]: states }))}
+                      onValidationChange={(id, summary) => setProviderValidation((prev) => {
+                        const existing = prev[id];
+                        if (
+                          existing &&
+                          existing.discoveredCount === summary.discoveredCount &&
+                          existing.validatedCount === summary.validatedCount &&
+                          existing.untestedCount === summary.untestedCount &&
+                          existing.testingCount === summary.testingCount &&
+                          existing.failedCount === summary.failedCount
+                        ) {
+                          return prev;
+                        }
+                        return { ...prev, [id]: summary };
+                      })}
+                      providersReady={hasVisibleProviders}
+                      providerValidationReady={providerValidationReady}
+                      hasExternalProvider={hasExternalProvider}
+                      onConnected={() => undefined}
+                    />
+                  )
+                ) : null}
+
+                {step.id === 'model' ? (
+                  !target ? (
+                    <div className="mb-6 flex max-w-xl flex-col items-start gap-3 text-muted-foreground" data-testid="onboarding-model-disconnected">
+                      <h3 className="text-base font-semibold text-foreground">Connect a Kiln first</h3>
+                      <p className="leading-relaxed">
+                        Kiln isn’t connected yet, so Ember Bots can’t list models here. Retry the included Kiln on this computer or connect another host in Where to run Kiln.
+                      </p>
+                      <Button variant="secondary" onClick={() => setActive('connection')}>Where to run Kiln</Button>
+                    </div>
+                  ) : !providersReady ? (
+                    <div className="mb-6 flex max-w-xl flex-col items-start gap-3 text-muted-foreground" data-testid="onboarding-model-no-providers">
+                      <h3 className="text-base font-semibold text-foreground">Choose an AI provider first</h3>
+                      <p className="leading-relaxed">
+                        Add at least one AI provider before choosing a default model.
+                      </p>
+                      <Button variant="secondary" onClick={() => setActive('providers')}>Choose an AI provider</Button>
+                    </div>
+                  ) : (
+                    <div className="flex max-w-xl flex-col gap-4">
+                      <h3 className="text-xl font-semibold">Choose a default model</h3>
+                      {modelReady ? (
+                        <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-4">
+                          <Check className="size-5 text-success" />
+                          <div className="mr-auto min-w-0">
+                            <p className="text-sm text-muted-foreground">{groupedModels.find(group => group.providerId === defaultModel?.providerID)?.label}</p>
+                            <strong>{visibleModels.find(m => modelRefKey(m) === modelRefKey(defaultModel!))?.label}</strong>
+                          </div>
+                          <Button variant="secondary" onClick={() => setModelPickerOpen(true)}>Change model</Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card/60 p-4 shadow-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label htmlFor="onboarding-default-model" className="text-base font-semibold">
+                              Default model for {targetInstance?.id === 'pi:local' ? 'this computer' : targetInstance?.label ?? 'this computer'}
+                            </label>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="shrink-0 text-muted-foreground hover:text-foreground"
+                              onClick={() => { if (target) onRefreshModels(target); }}
+                              disabled={!target}
+                            >
+                              <RefreshCw className="size-3.5" />
+                              Refresh models
+                            </Button>
+                          </div>
+                          <p className="text-base text-muted-foreground">New bots on this computer will start with this model. Existing bots keep their models.</p>
+                          <button
+                            ref={modelSelect}
+                            id="onboarding-default-model"
+                            type="button"
+                            aria-haspopup="dialog"
+                            aria-expanded={modelPickerOpen}
+                            onClick={() => setModelPickerOpen(true)}
+                            className="flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left text-base shadow-xs transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                          >
+                            <span className={cn('truncate', !defaultModel && 'text-muted-foreground')}>
+                              {defaultModel && !modelReady
+                                ? `${modelRefKey(defaultModel)} (unavailable)`
+                                : 'Choose a default model'}
+                            </span>
+                            <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          </button>
+                          <p className="text-base text-muted-foreground">Choose an available model, then select Next. If a model is missing, refresh models or go back to connect another provider.</p>
+                        </div>
+                      )}
+                      {modelPickerOpen && target ? (
+                        <React.Suspense fallback={null}>
+                          <LazyModelPicker
+                            open={modelPickerOpen}
+                            instanceId={target}
+                            instanceLabel={targetInstance?.id === 'pi:local' ? 'This computer' : targetInstance?.label}
+                            models={visibleModels}
+                            recentModels={[]}
+                            value={defaultModel ? modelRefKey(defaultModel) : DEFAULT_MODEL}
+                            variant={instanceDefaults[target]?.variant ?? ''}
+                            defaultModelId={null}
+                            instanceDefaultModelId={defaultModel ? modelRefKey(defaultModel) : null}
+                            collapseProviders
+                            requireConcreteModel
+                            confirmLabel="Use as default"
+                            onOpenChange={setModelPickerOpen}
+                            onRefresh={() => { if (target) onRefreshModels(target); }}
+                            onAddProviders={() => { setModelPickerOpen(false); setActive('providers'); }}
+                            onSelect={(key, variant) => {
+                              const model = visibleModels.find((entry) => modelRefKey(entry) === key)
+                                ?? models.find((entry) => modelRefKey(entry) === key);
+                              if (!target || !model) return;
+                              const next = withInstanceDefaultModel(instanceDefaults[target], model);
+                              onChange({
+                                instanceDefaults: {
+                                  ...instanceDefaults,
+                                  [target]: { ...next, ...(variant ? { variant } : {}) },
+                                },
+                              });
+                            }}
+                          />
+                        </React.Suspense>
+                      ) : null}
+                    </div>
                   )
                 ) : null}
 
@@ -460,23 +673,48 @@ export default function OnboardingWizard({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 border-t border-border/60 bg-background/65 px-4 py-3 backdrop-blur-xl md:flex-nowrap md:px-6 md:py-4">
-                <Button
-                  variant="ghost"
-                  onClick={() => setActive(steps[Math.max(0, index - 1)]?.id ?? 'welcome')}
-                  disabled={index === 0 || saving}
-                >
-                  Back
-                </Button>
+                {index > 0 ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => setActive(steps[Math.max(0, index - 1)]?.id ?? 'welcome')}
+                    disabled={saving}
+                  >
+                    Back
+                  </Button>
+                ) : null}
                 <div className="flex-1" />
-                {saveFailed && choosingFolder ? <span className="max-sm:order-first max-sm:w-full" role="alert">Ember could not save this workspace. Try again or choose another folder.</span> : null}
+                {saveFailed && choosingFolder ? <span className="max-sm:order-first max-sm:w-full" role="alert">Ember Bots could not save this workspace. Try again or choose another folder.</span> : null}
                 {remote && !connected && (step.id === 'updates' || last) ? (
                   <Button variant="secondary" onClick={() => setActive('connection')}>Check connection</Button>
                 ) : null}
-                {!remote && !canAdvance && !saving && step.id !== 'connection' ? <span className="text-sm text-muted-foreground max-sm:order-first max-sm:w-full max-sm:text-right">
-                  {!target ? 'Connect a computer first' : !providersReady ? 'Connect a provider first' : !modelReady ? 'Choose a default model to continue' : 'Choose a workspace to continue'}
+                {!remote && !canAdvance && !saving && (step.id !== 'connection' || isContainer) ? <span className="text-sm text-muted-foreground max-sm:order-first max-sm:w-full max-sm:text-right">
+                  {step.id === 'connection' && isContainer
+                    ? containerEndpoint
+                      ? `Waiting for ${containerEndpoint.label} to finish starting…`
+                      : 'Create a container to continue.'
+                    : step.id === 'hosts'
+                      ? 'Enter a name for both computers to continue.'
+                    : !target
+                    ? 'Connect a computer first.'
+                    : !hasVisibleProviders
+                      ? 'Please add a provider to continue.'
+                      : !providerValidationReady
+                        ? (validation?.testingCount ?? 0) > 0
+                          ? 'Validating provider…'
+                          : (validation?.untestedCount ?? 1) > 0
+                            ? 'Please test a provider to continue.'
+                            : 'Fix or add a working provider to continue.'
+                        : !modelReady
+                          ? 'Choose a default model to continue.'
+                          : 'Choose a workspace to continue.'}
                 </span> : null}
+                {canDismiss ? (
+                  <Button variant="ghost" onClick={dismiss} disabled={saving}>
+                    Skip for now
+                  </Button>
+                ) : null}
                 <Button className="max-w-full" disabled={!canAdvance} onClick={next} data-testid="onboarding-next">
-                  <span className="truncate">{last ? 'Finish' : choosingFolder && folder ? `Use ${directoryName(folder)}` : step.id === 'providers' ? 'Continue' : 'Next'}</span>
+                  <span className="truncate">{last ? 'Finish' : choosingFolder && folder ? `Use ${directoryName(folder)}` : 'Next'}</span>
                   <ArrowRight />
                 </Button>
               </div>
@@ -488,67 +726,253 @@ export default function OnboardingWizard({
   );
 }
 
-function Welcome({
+const WELCOME_BOTS: ReadonlyArray<{
+  id: string;
+  style: BlobStyle;
+  seed: string;
+  size: number;
+  initialColorIndex: number;
+  floatDuration: number;
+}> = [
+  { id: 'bot-1', style: 'crystal', seed: 'welcome-ember-1', size: 66, initialColorIndex: 10, floatDuration: 3.1 },
+  { id: 'bot-2', style: 'mosaic', seed: 'welcome-ember-2', size: 70, initialColorIndex: 2, floatDuration: 3.6 },
+  { id: 'bot-3', style: 'buddy', seed: 'welcome-ember-3', size: 78, initialColorIndex: 14, floatDuration: 2.9 },
+  { id: 'bot-4', style: 'lava', seed: 'welcome-ember-4', size: 70, initialColorIndex: 17, floatDuration: 3.4 },
+  { id: 'bot-5', style: 'buddy', seed: 'welcome-ember-5', size: 64, initialColorIndex: 22, floatDuration: 3.8 },
+];
+
+function Welcome() {
+  const reducedMotion = useReducedMotion();
+  const [colors, setColors] = React.useState<Record<string, number>>(() =>
+    Object.fromEntries(WELCOME_BOTS.map((bot) => [bot.id, bot.initialColorIndex]))
+  );
+
+  const cycleBotColor = (id: string) => {
+    setColors((prev) => ({
+      ...prev,
+      [id]: ((prev[id] ?? 0) + 1) % AVATAR_COLOR_COUNT,
+    }));
+  };
+
+  return (
+    <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center gap-6 py-6 text-center">
+      <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-5" data-testid="welcome-bots">
+        {WELCOME_BOTS.map((bot, position) => {
+          const colorIndex = colors[bot.id] ?? bot.initialColorIndex;
+          const identity = { ...seedIdentity(bot.seed), colorIndex };
+          return (
+            <button
+              key={bot.id}
+              type="button"
+              onClick={() => cycleBotColor(bot.id)}
+              aria-label={`Change color of bot ${position + 1}`}
+              data-color-index={colorIndex}
+              title="Click to change color"
+              className="cursor-pointer rounded-full p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <motion.span
+                className="inline-flex"
+                animate={reducedMotion ? undefined : { y: [-5, 3, -5] }}
+                transition={
+                  reducedMotion
+                    ? undefined
+                    : { y: { duration: bot.floatDuration, repeat: Infinity, ease: 'easeInOut', delay: position * 0.2 } }
+                }
+                whileHover={reducedMotion ? undefined : { scale: 1.08, y: -6 }}
+                whileTap={reducedMotion ? undefined : { scale: 0.92 }}
+              >
+                <Blob style={bot.style} seed={bot.seed} identity={identity} size={bot.size} mood="thinking" />
+              </motion.span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-col gap-2">
+        <h3 className="text-2xl font-semibold">Welcome to Ember Bots</h3>
+        <p className="text-base leading-relaxed text-muted-foreground">
+          Say hello to your bots. They’re up for a chat, happy to show their work, and never forget a recurring task.
+        </p>
+        <p className="text-base leading-relaxed text-muted-foreground">
+          <strong className="font-bold text-highlight">New!</strong> Safely run your bots inside a container automatically.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const SETUP_ROLE_EXPLANATIONS: Record<
+  OnboardingSetupRole,
+  { lead: string; body: string }
+> = {
+  container: {
+    lead: 'Recommended for new users — we’ll set everything up for you.',
+    body: 'Agents can modify files, install tools, and run commands. That gives you superpowers, but it also carries some risk if you run them directly on your computer. The solution? Running inside a container puts your bots in an isolated sandbox on this computer so they can work safely without touching the rest of your system.',
+  },
+  local: {
+    lead: 'Direct access to your computer, with real trade-offs.',
+    body: 'Your bots run directly on this computer with your user permissions — they can read, edit, and delete local files or run shell commands outside a sandbox. Ember asks for your approval before sensitive actions unless you turn on YOLO mode. Pick this if you want direct access to local folders and tools and are comfortable with the risk.',
+  },
+  remote: {
+    lead: 'Control bots running on another machine.',
+    body: 'Connect this app to an existing workstation, home server, or cloud machine over SSH or with a URL and token. Your files, credentials, and conversation history stay on that machine, and Ember can install Kiln over SSH automatically.',
+  },
+};
+
+function SetupChoice({
   setupRole,
+  canContainer,
   onSelectRole,
 }: {
   setupRole: OnboardingSetupRole;
+  canContainer: boolean;
   onSelectRole: (role: OnboardingSetupRole) => void;
 }) {
-  const roles: Array<{ id: OnboardingSetupRole; title: string; detail: string }> = [
+  const reducedMotion = useReducedMotion();
+  const roles: Array<{
+    id: OnboardingSetupRole;
+    badge: { label: string; tone: 'safe' | 'risk' | 'neutral' };
+    title: string;
+  }> = [
+    ...(canContainer
+      ? [
+          {
+            id: 'container' as const,
+            title: 'Work in a container on this computer.',
+            badge: { label: 'Safe', tone: 'safe' as const },
+          },
+        ]
+      : []),
     {
       id: 'local',
-      title: 'Set Ember up on this computer',
-      detail: 'Choose a model and workspace to run bots here.',
+      title: 'Work directly on this computer.',
+      badge: { label: 'Some Risk', tone: 'risk' },
     },
     {
       id: 'remote',
-      title: 'Connect to Ember on another computer or container',
-      detail: 'Use the bots, models and files already there. No local model or API key needed.',
+      title: 'Connect to Ember Bots on another computer.',
+      badge: { label: 'Advanced', tone: 'neutral' },
     },
   ];
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
-        <div className="flex-none p-1">
-          <Blob style="buddy" seed="onboarding" size={56} mood="thinking" />
-        </div>
-        <div className="flex flex-col gap-1">
-          <h3 className="text-2xl font-semibold">Welcome to Ember</h3>
-          <p className="text-base leading-relaxed text-muted-foreground">
-            Start a chat, review your bots’ work and schedule recurring tasks. Each bot keeps its conversation on the computer where it runs.
-          </p>
-        </div>
-      </div>
 
-      <div className="flex flex-col gap-2" role="radiogroup" aria-label="Where will your bots run?">
-        <p className="text-sm font-medium text-foreground">Where will your bots run?</p>
+  const explanation = SETUP_ROLE_EXPLANATIONS[setupRole];
+  const words = React.useMemo(() => explanation.body.split(' '), [explanation.body]);
+  const lastRoleRef = React.useRef<OnboardingSetupRole>(setupRole);
+  const [visibleWords, setVisibleWords] = React.useState<number>(words.length);
+
+  React.useEffect(() => {
+    if (reducedMotion || lastRoleRef.current === setupRole) {
+      lastRoleRef.current = setupRole;
+      setVisibleWords(words.length);
+      return;
+    }
+    lastRoleRef.current = setupRole;
+    setVisibleWords(0);
+    let count = 0;
+    const timer = window.setInterval(() => {
+      count += 2;
+      if (count >= words.length) {
+        setVisibleWords(words.length);
+        window.clearInterval(timer);
+      } else {
+        setVisibleWords(count);
+      }
+    }, 24);
+    return () => window.clearInterval(timer);
+  }, [setupRole, words, reducedMotion]);
+
+  const streaming = !reducedMotion && visibleWords < words.length;
+
+  return (
+    <div className="flex flex-col gap-5 py-4">
+      <h3 className="text-2xl font-semibold">How do you want to set up Ember Bots?</h3>
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-3',
+          canContainer ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+        )}
+        role="radiogroup"
+        aria-label="How do you want to set up Ember Bots?"
+      >
         {roles.map((role) => {
           const active = setupRole === role.id;
           return (
             <label
               key={role.id}
               className={cn(
-                'flex cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                'flex w-full cursor-pointer items-start gap-3 rounded-lg border p-4 text-left transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                 active
-                  ? 'border-highlight bg-highlight/5'
+                  ? 'border-highlight bg-highlight text-highlight-foreground'
                   : 'border-border/80 bg-background/60 hover:border-border hover:bg-muted/30'
               )}
             >
-              <input type="radio" name="computer-role" checked={active} onChange={() => onSelectRole(role.id)} />
-              <span><span className="block font-semibold text-foreground">{role.title}</span>
-              <span className="text-sm text-muted-foreground">{role.detail}</span></span>
+              <input
+                type="radio"
+                name="computer-role"
+                className="mt-1 flex-none"
+                checked={active}
+                onChange={() => onSelectRole(role.id)}
+              />
+              <span className="flex min-w-0 flex-1 flex-col items-start gap-2">
+                <span className={cn('block font-semibold leading-snug', active ? 'text-highlight-foreground' : 'text-foreground')}>
+                  {role.title}
+                </span>
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight',
+                    role.badge.tone === 'safe'
+                      ? active
+                        ? 'border-transparent bg-card text-emerald-700 dark:text-emerald-300'
+                        : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : role.badge.tone === 'risk'
+                        ? active
+                          ? 'border-transparent bg-card text-amber-800 dark:text-amber-300'
+                          : 'border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        : active
+                          ? 'border-transparent bg-card text-foreground'
+                          : 'border-border/80 bg-muted/70 text-muted-foreground'
+                  )}
+                >
+                  {role.badge.label}
+                </span>
+              </span>
             </label>
           );
         })}
       </div>
 
-      <details className="rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5 text-sm text-muted-foreground">
-        <summary className="cursor-pointer font-medium text-foreground">What are Kilns?</summary>
-        <p className="mt-2 leading-relaxed">
-          Kiln runs your bots and stores their conversations. Ember includes one on this computer. You can connect to another computer later in Settings → Computers.
-        </p>
-      </details>
+      <div
+        data-testid="setup-role-explanation"
+        aria-live="polite"
+        className="flex items-start gap-3.5 rounded-xl border border-border/70 bg-card/80 p-4"
+      >
+        <div className="mt-0.5 flex-none" aria-hidden="true">
+          <Blob
+            style="buddy"
+            seed="setup-guide-bot"
+            identity={{ ...seedIdentity('setup-guide-bot'), colorIndex: 12 }}
+            size={40}
+            mood={streaming ? 'thinking' : 'idle'}
+            interactive={false}
+          />
+        </div>
+        <div className="min-h-[4.75rem] min-w-0 flex-1">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={setupRole}
+              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? undefined : { opacity: 0, y: -3 }}
+              transition={{ duration: reducedMotion ? 0 : 0.16, ease: 'easeOut' }}
+              className="flex flex-col gap-1"
+            >
+              <p className="text-sm font-semibold text-foreground">{explanation.lead}</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {words.slice(0, visibleWords).join(' ')}
+              </p>
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </div>
     </div>
   );
 }
@@ -568,7 +992,7 @@ function LocalRecovery({
     <div className="flex max-w-xl flex-col gap-4">
       <h3 className="text-2xl font-semibold">Local engine is not ready yet</h3>
       <p className="leading-relaxed text-muted-foreground">
-        {problem ?? 'Ember’s local engine isn’t answering yet. Choose Retry below, or connect to another computer.'}
+        {problem ?? 'Ember Bots’ local engine isn’t answering yet. Choose Retry below, or connect to another computer.'}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button onClick={onRetry} disabled={retrying}>
@@ -582,6 +1006,207 @@ function LocalRecovery({
 }
 
 const LazyEndpointsSettings = React.lazy(() => import('./EndpointsSettings'));
+const LazyContainerEndpointSetup = React.lazy(() => import('./ContainerEndpointSetup'));
+
+function ContainerAndLocalHosts({
+  sandboxName,
+  localName,
+  onSandboxNameChange,
+  onLocalNameChange,
+  sandboxReady,
+  localReady,
+  localProblem,
+  retryingLocal,
+  onRetryLocal,
+}: {
+  sandboxName: string;
+  localName: string;
+  onSandboxNameChange: (value: string) => void;
+  onLocalNameChange: (value: string) => void;
+  sandboxReady: boolean;
+  localReady: boolean;
+  localProblem: string | null;
+  retryingLocal: boolean;
+  onRetryLocal: () => void;
+}) {
+  return (
+    <div className="flex max-w-2xl flex-col gap-5 py-2" data-testid="onboarding-hosts-step">
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-2xl font-semibold">You now have two places to run bots</h3>
+        <p className="text-base leading-relaxed text-muted-foreground">
+          Ember Bots is set up both inside your container sandbox and directly on this computer. You can switch between them anytime in the sidebar — customize their names below if you like.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              Container · Safe
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              {sandboxReady ? (
+                <>
+                  <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />
+                  Running
+                </>
+              ) : (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Starting…
+                </>
+              )}
+            </span>
+          </div>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Container name</span>
+            <input
+              type="text"
+              value={sandboxName}
+              onChange={(event) => onSandboxNameChange(event.target.value)}
+              placeholder="Sandbox"
+              aria-label="Container name"
+              maxLength={60}
+              className="rounded-md border bg-background px-3 py-2 text-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            />
+          </label>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Runs bots inside an isolated Linux container with YOLO mode turned on by default. Best for everyday tasks, coding, and running commands safely without touching the rest of your computer.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+              Local · Direct access
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              {localReady ? (
+                <>
+                  <CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />
+                  Running
+                </>
+              ) : localProblem ? (
+                <button
+                  type="button"
+                  onClick={onRetryLocal}
+                  disabled={retryingLocal}
+                  className="text-xs font-medium text-foreground underline underline-offset-2"
+                >
+                  {retryingLocal ? 'Starting…' : 'Retry local'}
+                </button>
+              ) : (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Starting…
+                </>
+              )}
+            </span>
+          </div>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Local computer name</span>
+            <input
+              type="text"
+              value={localName}
+              onChange={(event) => onLocalNameChange(event.target.value)}
+              placeholder="This computer"
+              aria-label="Local computer name"
+              maxLength={60}
+              className="rounded-md border bg-background px-3 py-2 text-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            />
+          </label>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Runs directly on your computer with normal permission prompts. Use this when a bot needs direct access to local folders, native apps, or tools installed on your machine.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ContainerConnection({
+  selected,
+  host,
+  notice,
+  endpoints,
+  instances,
+  onSelect,
+}: {
+  selected: PiEndpoint | null;
+  host?: Instance;
+  notice: string;
+  endpoints: PiEndpoint[];
+  instances: Instance[];
+  onSelect: (endpoint: PiEndpoint | null, message: string) => void;
+}) {
+  const existingContainers = endpoints.filter((endpoint) => Boolean(endpoint.container));
+  if (selected) {
+    const ready = Boolean(host && host.status === 'ready');
+    return (
+      <div className="flex max-w-xl flex-col items-start gap-4 [overflow-wrap:anywhere]">
+        <h3 className="text-2xl font-semibold">
+          {ready ? `${selected.label} is ready` : `Starting ${selected.label}…`}
+        </h3>
+        <p role="status" className="leading-relaxed text-muted-foreground">
+          {ready
+            ? notice || 'Your container is running. Select Next to choose an AI provider for your bots.'
+            : `Waiting for ${selected.label} to finish starting…`}
+        </p>
+        {ready && !selected.container?.workspaceHostPath ? (
+          <p className="text-sm text-muted-foreground">
+            YOLO mode is turned on by default inside your container sandbox so bots can work without asking for every step. You can change this anytime in Settings.
+          </p>
+        ) : null}
+        {!ready ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            <span>Connecting to container…</span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-w-xl flex-col gap-5 py-2">
+      <div className="flex flex-col gap-2">
+        <h3 className="text-2xl font-semibold">Set up a container</h3>
+        <p className="text-base leading-relaxed text-muted-foreground">
+          Agents can do things like modify and update files. This gives you superpowers — but it also has some risk. To make it safe, we run the agents inside a sandbox called a container. Click Start below to start your container.
+        </p>
+      </div>
+      {existingContainers.length > 0 ? (
+        <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <p className="text-xs font-medium text-foreground">Or use an existing container on this computer</p>
+          <div className="flex flex-wrap gap-2">
+            {existingContainers.map((endpoint) => {
+              const status = instances.find((instance) => instance.id === endpoint.id)?.status;
+              return (
+                <Button
+                  key={endpoint.id}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onSelect(endpoint, `${endpoint.label} is selected.`)}
+                >
+                  {endpoint.label}
+                  {status === 'ready' ? ' (Running)' : ''}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      <React.Suspense fallback={<span className="text-muted-foreground">Checking your computer…</span>}>
+        <LazyContainerEndpointSetup
+          simple
+          existingLabels={endpoints.map((endpoint) => endpoint.label)}
+          onCreated={(endpoint, message) => onSelect(endpoint, message)}
+        />
+      </React.Suspense>
+    </div>
+  );
+}
 
 function RemoteConnection({
   selected, host, loaded, onSelect, endpoints, instances, onChange, onRefresh,
@@ -601,9 +1226,9 @@ function RemoteConnection({
           {loaded ? `Connected to ${selected.label}` : `Connecting to ${selected.label}`}
         </h3>
         <p role="status" className="leading-relaxed text-muted-foreground">
-          {loaded ? 'Your bots, files and models stay there. Keep that computer or container running while you use Ember here.'
+          {loaded ? 'Your bots, files and models stay there. Keep that computer or container running while you use Ember Bots here.'
             : offline ? `${selected.label} isn’t answering. Check that Kiln is running, then retry or change the connection.`
-            : host ? `Ember is loading your bots from ${selected.label}.` : `Ember is checking the connection to ${selected.label}.`}
+            : host ? `Ember Bots is loading your bots from ${selected.label}.` : `Ember Bots is checking the connection to ${selected.label}.`}
         </p>
         <div className="flex flex-wrap gap-2">
           {!loaded ? <Button onClick={() => onRefresh(host?.id)}>Retry</Button> : null}
@@ -614,10 +1239,10 @@ function RemoteConnection({
   }
   return (
     <div className="flex max-w-2xl flex-col gap-4">
-      <h3 className="text-2xl font-semibold">Connect to Ember</h3>
+      <h3 className="text-2xl font-semibold">Connect to Ember Bots</h3>
       <p className="leading-relaxed text-muted-foreground">
-        On the other computer, open <strong>Settings → Remote access → Share this Kiln</strong>.
-        Enable remote Kiln access and copy the URL and bearer token here. For a container, use its Kiln URL and token.
+        Connect <strong>over SSH</strong> to find or install Kiln on another computer automatically, or enter a{' '}
+        <strong>URL and token</strong> from <strong>Settings → Remote access → Share this Kiln</strong> (or a container).
       </p>
       <React.Suspense fallback={<span className="text-muted-foreground">Loading connection options…</span>}>
         <LazyEndpointsSettings onSelectRemote={onSelect} endpoints={endpoints} instances={instances}
@@ -631,52 +1256,68 @@ function Providers({
   state,
   endpoints,
   instances,
-  collapsed,
-  onExpand,
+  isContainer,
   onConnected,
   instanceDefaults,
   onRefreshInstances,
   onRefreshModels,
   onProviderCatalog,
+  initialTestStates,
+  onTestStatesChange,
+  onValidationChange,
   providersReady,
+  providerValidationReady,
+  hasExternalProvider,
 }: {
   state: OnboardingState;
   endpoints: PiEndpoint[];
   instanceDefaults: Record<string, InstanceDefaults>;
   instances: Instance[];
-  collapsed: boolean;
-  onExpand: () => void;
+  isContainer?: boolean;
   onConnected: () => void;
   onRefreshInstances: () => void;
   onRefreshModels: (instanceId: string, options?: { upstream?: boolean; providers?: readonly string[] }) => void;
   onProviderCatalog: (id: string, providers: PiProviderInfo[]) => void;
+  initialTestStates?: Record<string, ProviderTestState>;
+  onTestStatesChange: (id: string, states: Record<string, ProviderTestState>) => void;
+  onValidationChange: (id: string, summary: ProviderValidationSummary) => void;
   providersReady: boolean;
+  providerValidationReady: boolean;
+  hasExternalProvider: boolean;
 }) {
+  const discoveredPlace = isContainer ? 'in your container' : 'on this computer';
   return (
     <div className="flex flex-col gap-4">
-      {collapsed ? <Button variant="secondary" onClick={onExpand} className="self-start">Add another provider</Button> : null}
-      <div hidden={collapsed}>
-      <h3 className="text-base font-semibold">{providersReady ? 'Other AI services' : 'Connect an AI service'}</h3>
-      {!providersReady ? <p className="text-base text-muted-foreground">Sign in, paste an API key, or connect Ollama below, then pick a default model.</p> : null}
-      {!providersReady ? <details className="my-3 rounded-lg bg-muted/40 px-3 py-2 text-muted-foreground">
-          <summary className="cursor-pointer font-medium text-highlight">No token provider yet? Free tokens are available.</summary>
-          <p className="my-2">{FREE_MODEL_TIP}</p>
-          <button type="button" className="mr-4 underline" onClick={() => void window.ember.openExternal('https://openrouter.ai/settings/keys')}>Open OpenRouter</button>
-          <button type="button" className="underline" onClick={() => void window.ember.openExternal('https://opencode.ai/zen')}>Open OpenCode</button>
-      </details> : null}
+      <div>
+        <h3 className="text-xl font-semibold">Choose an AI provider</h3>
+        <p className="mt-1 text-base text-muted-foreground">
+          {providersReady
+            ? providerValidationReady
+              ? `These providers were discovered ${discoveredPlace}.`
+              : `These providers were discovered ${discoveredPlace}. Test at least one to verify it works before continuing.`
+            : 'Sign in or paste an API key for a provider below, then select Next to choose a default model.'}
+        </p>
+        {!providersReady ? <details className="my-3 rounded-lg bg-muted/40 px-3 py-2 text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-highlight">No token provider yet? Free tokens are available.</summary>
+            <p className="my-2">{FREE_MODEL_TIP}</p>
+            <button type="button" className="mr-4 underline" onClick={() => void window.ember.openExternal('https://openrouter.ai/settings/keys')}>Open OpenRouter</button>
+            <button type="button" className="underline" onClick={() => void window.ember.openExternal('https://opencode.ai/zen')}>Open OpenCode</button>
+        </details> : null}
       </div>
-      <div hidden={collapsed}>
       <ProvidersSettings
         onboarding
+        hasExternalProvider={hasExternalProvider}
         onConnected={onConnected}
         onProviderCatalog={onProviderCatalog}
+        initialTestStates={initialTestStates}
+        onTestStatesChange={onTestStatesChange}
+        onValidationChange={onValidationChange}
         endpoints={endpoints.filter(endpoint => endpoint.id === state.targetInstanceId)}
         instances={instances}
         onProviderChange={(id, options) => { onRefreshInstances(); onRefreshModels(id, options); }}
         instanceDefaults={instanceDefaults}
         {...(state.targetInstanceId ? { initialEndpointId: state.targetInstanceId } : {})}
       />
-      </div>
       <p className="text-base text-muted-foreground">
         You can change all of this later in Settings → Providers (it saves as you go).
       </p>
@@ -703,7 +1344,7 @@ function FirstAgent({ state, instances, projectUsageByInstance, instanceDefaults
       <div className="flex max-w-xl flex-col items-start gap-3 text-muted-foreground" data-testid="onboarding-first-bot-disconnected">
         <h3 className="text-base font-semibold text-foreground">Connect a Kiln first</h3>
         <p className="leading-relaxed">
-          Kiln isn’t connected yet, so Ember can’t browse folders or start a bot here. Retry the included Kiln on this computer or connect another host in Where to run Kiln.
+          Kiln isn’t connected yet, so Ember Bots can’t browse folders or start a bot here. Retry the included Kiln on this computer or connect another host in Where to run Kiln.
         </p>
         <Button variant="secondary" onClick={onGoToConnection}>Where to run Kiln</Button>
       </div>

@@ -21,6 +21,7 @@ import {
   openaiWithDiscovery,
   openrouterWithDiscovery,
   vercelAIGatewayWithDiscovery,
+  vercelTokenPassWithDiscovery,
   withKimiCodingDiscovery,
   xaiWithDiscovery,
   type ModelsDevCache,
@@ -443,6 +444,7 @@ export const hearthModels = async (
   registerBuiltin(() => openCodeZenWithDiscovery());
   registerBuiltin(() => openCodeGoWithDiscovery());
   registerBuiltin(() => vercelAIGatewayWithDiscovery());
+  registerBuiltin(() => vercelTokenPassWithDiscovery());
   registerBuiltin(() => xaiWithDiscovery(modelsDevCache));
   registerBuiltin(() => openaiWithDiscovery(modelsDevCache));
   // NVIDIA's NIM catalogue is free at the point of signup and rotates models regularly (a free model

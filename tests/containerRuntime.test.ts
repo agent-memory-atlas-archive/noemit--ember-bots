@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildImageCommand,
   CONTAINER_ENTRYPOINT_SCRIPT,
+  CONTAINER_IMAGE_REVISION,
+  containerImageTag,
   decodeProcessOutput,
+  DEFAULT_CONTAINER_MEMORY_MB,
+  DEFAULT_CONTAINER_SHM_SIZE,
   ensureVolumeCommand,
   generateContainerfile,
   imageExistsCommand,
@@ -12,6 +16,7 @@ import {
   isValidImageRef,
   isValidVolumeName,
   isValidWorkspaceHostPath,
+  PLAYWRIGHT_MCP_VERSION,
   preferredRuntimesForHost,
   probeSingleRuntime,
   removeContainerCommand,
@@ -91,20 +96,26 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(decodeProcessOutput(Buffer.from('podman version 5.4.0\n', 'utf8'), true)).toBe('podman version 5.4.0\n');
   });
 
-  test('developer Containerfile fixes bun/uv env, installs gh, disables autoreload, and uses kiln home', () => {
+  test('developer and minimal Containerfiles bake pinned Playwright MCP + Chromium, fix bun/uv env, and run as kiln', () => {
     const dev = generateContainerfile('developer', 'tinder-linux-x64');
+    expect(dev).toContain('FROM node:22-bookworm-slim');
     expect(dev).toContain('env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh');
     expect(dev).toContain('curl -fsSL https://bun.sh/install | env BUN_INSTALL=/usr/local bash');
     expect(dev).not.toContain('BUN_INSTALL=/usr/local curl');
     expect(dev).not.toContain('|| true');
     expect(dev).toContain('/usr/local/bin/bun --version');
     expect(dev).toContain('/usr/local/bin/uv --version');
+    expect(dev).toContain(`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`);
+    expect(dev).toContain('playwright install --with-deps chromium');
+    expect(dev).toContain('PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright');
+    expect(dev).toContain('/usr/local/bin/playwright-mcp --version');
     expect(dev).toContain(' gh ');
     expect(dev).toContain('sqlite3');
     expect(dev).toContain('jq');
     expect(dev).toContain('pandoc');
     expect(dev).toContain('poppler-utils');
     expect(dev).toContain('ripgrep');
+    expect(dev).toContain('userdel -r node');
     expect(dev).toContain('useradd --home-dir /var/lib/kiln --no-create-home --uid 1000');
     expect(dev).toContain('USER kiln');
     expect(dev).toContain('HEARTH_AUTORELOAD=0');
@@ -115,15 +126,32 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(dev).toContain('COPY tinder-linux-x64 /usr/local/bin/tinder');
 
     expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('export HEARTH_AUTORELOAD="0"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('export PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('/var/lib/kiln/mcp.json');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('"tool": "browser"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('"/usr/local/bin/playwright-mcp"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('"--browser"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('"chromium"');
+    expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('"--no-sandbox"');
     expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('gh auth setup-git');
     expect(CONTAINER_ENTRYPOINT_SCRIPT).toContain('--bind 0.0.0.0');
     expect(CONTAINER_ENTRYPOINT_SCRIPT).not.toContain('/run/ember-seed');
 
     const min = generateContainerfile('minimal', 'tinder-linux-x64');
+    expect(min).toContain('FROM node:22-bookworm-slim');
+    expect(min).toContain(`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`);
+    expect(min).toContain('playwright install --with-deps chromium');
+    expect(min).toContain('PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright');
+    expect(min).toContain('userdel -r node');
     expect(min).not.toContain('pandoc');
     expect(min).not.toContain('bun.sh/install');
+    expect(min).not.toContain('|| true');
     expect(min).toContain('USER kiln');
     expect(min).toContain('HEARTH_AUTORELOAD=0');
+
+    expect(DEFAULT_CONTAINER_MEMORY_MB).toBe(4096);
+    expect(containerImageTag('developer', '1.29.0')).toBe(`ember-kiln-developer:1.29.0-${CONTAINER_IMAGE_REVISION}`);
+    expect(containerImageTag('minimal', '1.29.0', '-amd64')).toBe(`ember-kiln-minimal-amd64:1.29.0-${CONTAINER_IMAGE_REVISION}`);
   });
 
   test('builds hardened loopback-only run, build, seed, stop, and remove commands across runtimes', () => {
@@ -149,6 +177,7 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(apple.args).toContain('ember-kiln-sandbox-workspace:/workspace');
     expect(apple.args.some((a) => a.includes('/run/ember-seed'))).toBe(false);
     expect(apple.args).not.toContain('--restart=unless-stopped');
+    expect(apple.args).not.toContain('--shm-size');
 
     // Rootless Linux Podman gets explicit uid/gid keep-id mapping and restart policy for persistent lifetime.
     const linuxPodman = runContainerCommand({
@@ -171,6 +200,7 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(linuxPodman.args).toContain('--restart=unless-stopped');
     expect(linuxPodman.args).toContain('--cap-drop=ALL');
     expect(linuxPodman.args).toContain('--security-opt=no-new-privileges:true');
+    expect(linuxPodman.args[linuxPodman.args.indexOf('--shm-size') + 1]).toBe(DEFAULT_CONTAINER_SHM_SIZE);
     expect(linuxPodman.args).toContain('127.0.0.1:42000:3002');
     expect(linuxPodman.args).toContain('/home/em/projects/analysis:/workspace:ro');
 
@@ -241,6 +271,7 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(docker.file).toBe('docker');
     expect(docker.args).toContain('--cap-drop=ALL');
     expect(docker.args).toContain('--security-opt=no-new-privileges:true');
+    expect(docker.args[docker.args.indexOf('--shm-size') + 1]).toBe(DEFAULT_CONTAINER_SHM_SIZE);
     expect(docker.args).toContain('--restart=unless-stopped');
     expect(docker.args[docker.args.indexOf('--cpus') + 1]).toBe('32');
     expect(docker.args[docker.args.indexOf('--memory') + 1]).toBe('512m');

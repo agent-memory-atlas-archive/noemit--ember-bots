@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { ArrowUpCircle, Check, Copy, Play, RotateCw, Square, Trash2 } from 'lucide-react';
+import { ArrowUpCircle, Check, Copy, Play, RotateCw, Square, Terminal, Trash2 } from 'lucide-react';
 import InstanceAlignment from './InstanceAlignment';
 import EndpointForm from './EndpointForm';
-import SshEndpointSetup from './SshEndpointSetup';
+import SshEndpointSetup, { isRemoteServerSshHost } from './SshEndpointSetup';
 import ContainerEndpointSetup from './ContainerEndpointSetup';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/clipboard';
@@ -110,6 +110,8 @@ export default function EndpointsSettings({
 }: EndpointsSettingsProps) {
   const onboarding = Boolean(onSelectRemote);
   const [location, setLocation] = React.useState<'local' | 'remote' | 'ssh' | 'container'>(() => onboarding ? 'remote' : initialEndpointLocation(endpoints));
+  const [discoveredSshCount, setDiscoveredSshCount] = React.useState(0);
+  const userPickedLocation = React.useRef(false);
   const [draft, setDraft] = React.useState<EndpointDraft>(empty);
   const [editing, setEditing] = React.useState<string | null>(null);
   const connectionForm = React.useRef<HTMLDetailsElement>(null);
@@ -139,10 +141,12 @@ export default function EndpointsSettings({
     typeof window.ember?.testPiEndpoint === 'function';
   const commit = (next: PiEndpoint[]) => commitEndpoints(next, onChange, onRefreshInstances);
   const changeDraft = (next: EndpointDraft) => {
+    userPickedLocation.current = true;
     revision.current += 1; setDraft(next); setError(''); setResults(prev => ({ ...prev, draft: '' }));
   };
   const mutating = saving || removingInFlight !== null || containerActionId !== null || updatingSshId !== null;
   const selectLocation = (next: 'local' | 'remote' | 'ssh' | 'container') => {
+    userPickedLocation.current = true;
     if (next !== 'remote' && editing !== null) {
       changeDraft(empty);
       setEditing(null);
@@ -219,6 +223,27 @@ export default function EndpointsSettings({
     } finally { setTesting(null); }
   };
   const canSsh = desktop && typeof window.ember?.setupSshKiln === 'function';
+  React.useEffect(() => {
+    if (!onboarding || !canSsh || typeof window.ember?.listSshHosts !== 'function') {
+      setDiscoveredSshCount(0);
+      return;
+    }
+    let cancelled = false;
+    const dismissed = new Set(dismissedSshHosts);
+    void window.ember.listSshHosts().then((list) => {
+      if (cancelled || !mounted.current || !Array.isArray(list)) return;
+      const remoteCount = list.filter((host) => !dismissed.has(host.alias) && isRemoteServerSshHost(host)).length;
+      setDiscoveredSshCount(remoteCount);
+      if (remoteCount > 0 && !userPickedLocation.current) {
+        setLocation('ssh');
+      }
+    }).catch(() => {
+      if (!cancelled && mounted.current) setDiscoveredSshCount(0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [onboarding, canSsh, dismissedSshHosts]);
   const canContainer =
     desktop &&
     window.ember?.capabilities?.containerManagement === true &&
@@ -356,7 +381,18 @@ export default function EndpointsSettings({
         {!onboarding && <Button size="sm" variant={location === 'local' ? 'secondary' : 'outline'} aria-pressed={location === 'local'} onClick={() => selectLocation('local')}>On this computer</Button>}
         <Button size="sm" variant={location === 'remote' ? 'secondary' : 'outline'} aria-pressed={location === 'remote'} onClick={() => selectLocation('remote')}>{onboarding ? 'URL and token' : 'On another computer or container'}</Button>
         {canSsh ? (
-          <Button size="sm" variant={location === 'ssh' ? 'secondary' : 'outline'} aria-pressed={location === 'ssh'} onClick={() => selectLocation('ssh')}>Over SSH</Button>
+          <Button size="sm" variant={location === 'ssh' ? 'secondary' : 'outline'} aria-pressed={location === 'ssh'} onClick={() => selectLocation('ssh')}>
+            <Terminal className="size-3.5" aria-hidden="true" />
+            <span>Over SSH</span>
+            {discoveredSshCount > 0 ? (
+              <span
+                className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none"
+                data-testid="ssh-host-count"
+              >
+                {discoveredSshCount}
+              </span>
+            ) : null}
+          </Button>
         ) : null}
         {canContainer ? (
           <Button size="sm" variant={location === 'container' ? 'secondary' : 'outline'} aria-pressed={location === 'container'} onClick={() => selectLocation('container')}>Create a container</Button>

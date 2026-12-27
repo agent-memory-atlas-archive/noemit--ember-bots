@@ -242,6 +242,7 @@ describe('Container endpoint UI', () => {
     expect(html).toContain('value="Sandbox 2"');
     expect(html).toContain('Apple container');
     expect(html).toContain('Developer &amp; research');
+    expect(html).toContain('Chromium (Playwright MCP)');
     expect(html).toContain('bun');
     expect(html).toContain('uv');
     expect(html).toContain('Minimal');
