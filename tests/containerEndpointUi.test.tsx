@@ -88,7 +88,7 @@ describe('Container endpoint UI', () => {
     );
 
     expect(html).toContain('Create a container');
-    expect(html).toContain('Podman (ember-kiln-research · Developer · Isolated workspace)');
+    expect(html).toContain('Podman (ember-kiln-research · Developer · Empty workspace)');
     expect(html).toContain('aria-label="Stop Research Sandbox"');
     expect(html).toContain('aria-label="Restart Research Sandbox"');
     expect(html).toContain('aria-label="Update Kiln in Research Sandbox"');
@@ -246,8 +246,10 @@ describe('Container endpoint UI', () => {
     expect(html).toContain('bun');
     expect(html).toContain('uv');
     expect(html).toContain('Minimal');
-    expect(html).toContain('Isolated workspace');
-    expect(html).toContain('Mount a host folder');
+    expect(html).toContain('Empty workspace');
+    expect(html).toContain('Your agent can create files in the workspace, but you start from zero.');
+    expect(html).toContain('Special Folder');
+    expect(html).toContain('Pick the folder for your container. You’ll be able to access these files both on your computer and on the container.');
     expect(html).toContain('Model provider credentials');
     expect(html).toContain('Git author name &amp; email');
     expect(html).toContain('GitHub CLI (gh) token');

@@ -513,7 +513,7 @@ export default function EndpointsSettings({
         </div>
         <p className="mt-1 break-all text-muted-foreground">
           {endpoint.container
-            ? `${containerRuntimeLabel(endpoint.container.runtime)} (${endpoint.container.containerName} · ${endpoint.container.preset === 'minimal' ? 'Minimal' : 'Developer'} · ${endpoint.container.workspaceHostPath ? `${endpoint.container.workspaceHostPath}${endpoint.container.workspaceReadOnly ? ' (read-only)' : ''}` : 'Isolated workspace'}) · ${endpoint.url}`
+            ? `${containerRuntimeLabel(endpoint.container.runtime)} (${endpoint.container.containerName} · ${endpoint.container.preset === 'minimal' ? 'Minimal' : 'Developer'} · ${endpoint.container.workspaceHostPath ? `${endpoint.container.workspaceHostPath}${endpoint.container.workspaceReadOnly ? ' (read-only)' : ''}` : 'Empty workspace'}) · ${endpoint.url}`
             : endpoint.ssh
               ? `via SSH (${endpoint.ssh.target} · ${endpoint.ssh.lifetime === 'ephemeral' ? 'This session only' : 'Background service'}) · ${endpoint.url}`
               : endpoint.url}

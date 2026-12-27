@@ -217,7 +217,7 @@ export default function ContainerEndpointSetup({
       return;
     }
     if (workspaceMode === 'folder' && !workspaceHostPath.trim()) {
-      setErrorMessage('Choose a host folder to mount, or switch back to an isolated workspace.');
+      setErrorMessage('Choose a folder for your container, or switch to Empty workspace.');
       return;
     }
 
@@ -629,33 +629,43 @@ export default function ContainerEndpointSetup({
 
             <div className="space-y-1.5">
               <span className="font-medium text-foreground">Workspace</span>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Workspace">
-                <Button
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Workspace">
+                <button
                   type="button"
-                  size="xs"
-                  variant={workspaceMode === 'isolated' ? 'secondary' : 'outline'}
-                  aria-pressed={workspaceMode === 'isolated'}
                   disabled={busy}
                   onClick={() => {
                     setWorkspaceMode('isolated');
                     if (errorMessage) setErrorMessage('');
                   }}
+                  aria-pressed={workspaceMode === 'isolated'}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded-md border p-2.5 text-left transition-colors',
+                    workspaceMode === 'isolated' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
+                  )}
                 >
-                  Isolated workspace (no host files)
-                </Button>
-                <Button
+                  <span className="font-medium text-foreground">Empty workspace</span>
+                  <span className="mt-0.5 text-[11px] text-muted-foreground">
+                    Your agent can create files in the workspace, but you start from zero.
+                  </span>
+                </button>
+                <button
                   type="button"
-                  size="xs"
-                  variant={workspaceMode === 'folder' ? 'secondary' : 'outline'}
-                  aria-pressed={workspaceMode === 'folder'}
                   disabled={busy}
                   onClick={() => {
                     setWorkspaceMode('folder');
                     if (errorMessage) setErrorMessage('');
                   }}
+                  aria-pressed={workspaceMode === 'folder'}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded-md border p-2.5 text-left transition-colors',
+                    workspaceMode === 'folder' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
+                  )}
                 >
-                  Mount a host folder
-                </Button>
+                  <span className="font-medium text-foreground">Special Folder</span>
+                  <span className="mt-0.5 text-[11px] text-muted-foreground">
+                    Pick the folder for your container. You’ll be able to access these files both on your computer and on the container.
+                  </span>
+                </button>
               </div>
               {workspaceMode === 'folder' ? (
                 <div className="space-y-2 pt-1">
@@ -666,10 +676,10 @@ export default function ContainerEndpointSetup({
                         setWorkspaceHostPath(event.target.value);
                         if (errorMessage) setErrorMessage('');
                       }}
-                      placeholder="/path/to/project"
+                      placeholder="Choose a folder or paste its path"
                       disabled={busy}
                       className="h-8 flex-1 font-mono text-xs"
-                      aria-label="Host folder to mount at /workspace"
+                      aria-label="Folder for your container"
                     />
                     {typeof window !== 'undefined' && window.ember?.pickContainerFolder ? (
                       <Button
@@ -692,7 +702,7 @@ export default function ContainerEndpointSetup({
                       disabled={busy}
                       className="accent-highlight"
                     />
-                    <span>Mount folder read-only so the container cannot modify host files</span>
+                    <span>Read-only (your agent can view files in this folder, but cannot change them)</span>
                   </label>
                 </div>
               ) : null}
