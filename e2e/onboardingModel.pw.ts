@@ -137,7 +137,7 @@ test('container setup is the recommended default and flows through naming comput
   await expect(wizard).toContainText('Create a container to continue.');
   await wizard.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(wizard.getByRole('heading', { name: /Sandbox is ready/ })).toBeVisible();
-  await expect(wizard).toContainText('YOLO mode is turned on by default inside your container sandbox');
+  await expect(wizard).toContainText(/YOLO mode is turned on by default inside your container sandbox/i);
   await expect.poll(() => page.evaluate(async () => {
     const settings = await window.ember.getSettings();
     const containerEp = settings.piEndpoints.find((ep) => Boolean(ep.container));

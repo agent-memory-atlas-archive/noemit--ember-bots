@@ -316,7 +316,7 @@ export default function ContainerEndpointSetup({
         memoryMb: 4096,
         lifetime: 'ember',
         passthrough: {
-          providers: Boolean(probe?.availableCredentials.providers),
+          providers: true,
           gitIdentity: Boolean(probe?.availableCredentials.gitIdentity),
           ghToken: false,
         },

@@ -1685,13 +1685,38 @@ export const piTestProvider = async (
     { method: 'POST', body: {} }
   );
   if (!response.ok) {
+    const rawError = providerErrorText(response.data, '');
+    // Older Kiln hosts (e.g. 1.29.0 containers/remotes) do not have POST /providers/:id/test yet:
+    // their generic POST /providers/* handler returns 400 "expected a credential…" (or 404).
+    // Fall back to refreshing that provider's live catalog and verifying usable models exist.
+    const routeUnsupported =
+      response.status === 404 ||
+      (response.status === 400 && /expected a credential/i.test(rawError));
+    if (routeUnsupported) {
+      const refreshed = await request<{ models?: Array<{ id?: unknown; provider?: unknown }> }>(
+        endpointId,
+        '/models/refresh',
+        { method: 'POST', body: { providers: [providerId] } }
+      );
+      if (refreshed.ok) {
+        const models = Array.isArray(refreshed.data?.models) ? refreshed.data.models : [];
+        const match = models.find(
+          (entry) => typeof entry?.provider === 'string' && entry.provider === providerId && typeof entry?.id === 'string'
+        );
+        if (match && typeof match.id === 'string') {
+          return { ok: true, status: refreshed.status, model: match.id };
+        }
+        return {
+          ok: false,
+          status: refreshed.status,
+          error: 'No usable models were returned for this provider. Check the credential and try again.',
+        };
+      }
+    }
     return {
       ok: false,
       status: response.status,
-      error: providerErrorText(
-        response.data,
-        response.status ? `HTTP ${response.status}` : 'The host did not answer. Check that it is running, then test again.'
-      ),
+      error: rawError || (response.status ? `HTTP ${response.status}` : 'The host did not answer. Check that it is running, then test again.'),
     };
   }
   const ok = response.data?.ok === true;

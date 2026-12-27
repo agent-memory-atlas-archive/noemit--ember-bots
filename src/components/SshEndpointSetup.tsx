@@ -215,13 +215,6 @@ export default function SshEndpointSetup({
 
   return (
     <div className="flex flex-col gap-3 text-xs">
-      <p className="text-muted-foreground">
-        Pick a computer from <code className="rounded bg-muted px-1 py-0.5">~/.ssh/config</code> or enter{' '}
-        <code className="rounded bg-muted px-1 py-0.5">user@host</code>. Ember never contacts any host until you choose
-        one, installs verified Tinder on loopback (<code className="rounded bg-muted px-1 py-0.5">127.0.0.1</code>)
-        only, and connects through a local SSH tunnel.
-      </p>
-
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium">SSH hosts from ~/.ssh/config</span>

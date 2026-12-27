@@ -400,6 +400,7 @@ export class ContainerManager {
   }
 
   private hasLocalProvidersAuth(): boolean {
+    if (this.readHostCredentialMap().size > 0) return true;
     const authPath = path.join(this.opts.emberHome, 'auth.json');
     try {
       const raw = fs.readFileSync(authPath, 'utf8').trim();
@@ -667,9 +668,29 @@ export class ContainerManager {
     const seeded: string[] = [];
 
     if (passthrough.providers) {
+      const mergedAuth: Record<string, unknown> = {};
       const srcAuth = path.join(this.opts.emberHome, 'auth.json');
       if (fs.existsSync(srcAuth)) {
-        entries.push({ key: 'auth.json', mode: '0600', content: fs.readFileSync(srcAuth) });
+        try {
+          const parsed = JSON.parse(fs.readFileSync(srcAuth, 'utf8')) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            Object.assign(mergedAuth, parsed);
+          }
+        } catch {
+          // ignore unreadable local auth.json and fall back to host credentials
+        }
+      }
+      for (const [providerId, entry] of this.readHostCredentialMap().entries()) {
+        if (!(providerId in mergedAuth)) {
+          mergedAuth[providerId] = entry.credential;
+        }
+      }
+      if (Object.keys(mergedAuth).length > 0) {
+        entries.push({
+          key: 'auth.json',
+          mode: '0600',
+          content: Buffer.from(`${JSON.stringify(mergedAuth, null, 2)}\n`, 'utf8'),
+        });
         seeded.push('model provider credentials');
       }
       const srcCustom = path.join(this.opts.emberHome, 'custom-providers.json');
@@ -869,7 +890,14 @@ export class ContainerManager {
       }
 
       // 5. Seed volumes over stdin (zero plaintext secrets on host disk + fixes volume ownership).
-      onProgress?.({ step: 'Initializing container storage and access token…', kind: 'step' });
+      const hostProviderCount = passthrough.providers ? this.readHostCredentialMap().size : 0;
+      onProgress?.({
+        step:
+          hostProviderCount > 0
+            ? `Initializing container storage and copying ${hostProviderCount} local provider${hostProviderCount === 1 ? '' : 's'}…`
+            : 'Initializing container storage and access token…',
+        kind: 'step',
+      });
       const { stdinPayload, seeded } = await this.buildSeedPayload(token, passthrough);
       const seedSpec = seedContainerVolumesCommand({
         runtime: chosenRuntime,

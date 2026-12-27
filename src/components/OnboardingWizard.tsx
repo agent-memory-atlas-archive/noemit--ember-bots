@@ -6,6 +6,7 @@ import { ArrowRight, Check, CheckCircle2, ChevronDown, CircleAlert, Cpu, FolderO
 import { Button } from '@/components/ui/button';
 import OnboardingPrivacy from './OnboardingPrivacy';
 import OnboardingUpdates from './OnboardingUpdates';
+import YoloLabel from './YoloLabel';
 import { useDesktopUpdateSnapshot } from '../hooks/useDesktopUpdateSnapshot';
 import Blob from '../blob/Blob';
 import { AVATAR_COLOR_COUNT } from '../blob/contrast';
@@ -1042,7 +1043,7 @@ function ContainerAndLocalHosts({
         <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              Container · Safe
+              Container · Extra Safe
             </span>
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               {sandboxReady ? (
@@ -1071,7 +1072,11 @@ function ContainerAndLocalHosts({
             />
           </label>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Runs bots inside an isolated Linux container with YOLO mode turned on by default. Best for everyday tasks, coding, and running commands safely without touching the rest of your computer.
+            Runs bots inside an isolated Linux container with{' '}
+            <span className="inline-flex items-center rounded-md border border-warning/60 bg-warning/10 px-1.5 py-0.5 align-baseline text-xs text-warning">
+              <YoloLabel />
+            </span>{' '}
+            mode turned on by default. Best for everyday tasks, coding, and running commands safely without touching the rest of your computer.
           </p>
         </div>
 
@@ -1153,8 +1158,11 @@ function ContainerConnection({
             : `Waiting for ${selected.label} to finish starting…`}
         </p>
         {ready && !selected.container?.workspaceHostPath ? (
-          <p className="text-sm text-muted-foreground">
-            YOLO mode is turned on by default inside your container sandbox so bots can work without asking for every step. You can change this anytime in Settings.
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            <span className="inline-flex items-center rounded-md border border-warning/60 bg-warning/10 px-1.5 py-0.5 align-baseline text-xs text-warning">
+              <YoloLabel />
+            </span>{' '}
+            mode is turned on by default inside your container sandbox so bots can work without asking for every step. You can change this anytime in Settings.
           </p>
         ) : null}
         {!ready ? (
