@@ -248,6 +248,13 @@ export const defaultProbeHealth = async (
   }
 };
 
+export const formatCopiedCredentialsNote = (items: string[]): string => {
+  if (items.length === 0) return '';
+  if (items.length === 1) return `Copied your ${items[0]} into the container.`;
+  if (items.length === 2) return `Copied your ${items[0]} and ${items[1]} into the container.`;
+  return `Copied your ${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]} into the container.`;
+};
+
 const parseGitConfigValue = (rawValue: string): string => {
   const trimmed = rawValue.trim();
   if (!trimmed) return '';
@@ -709,7 +716,7 @@ export class ContainerManager {
           mode: '0600',
           content: Buffer.from(`${JSON.stringify(mergedAuth, null, 2)}\n`, 'utf8'),
         });
-        seeded.push('model provider credentials');
+        seeded.push('AI provider logins');
       }
       const srcCustom = path.join(this.opts.emberHome, 'custom-providers.json');
       if (fs.existsSync(srcCustom)) {
@@ -732,7 +739,7 @@ export class ContainerManager {
           mode: '0644',
           content: Buffer.from(`${lines.join('\n')}\n`, 'utf8'),
         });
-        seeded.push('Git author name/email');
+        seeded.push('Git name & email');
       }
     }
 
@@ -745,7 +752,7 @@ export class ContainerManager {
           mode: '0600',
           content: Buffer.from(ghYaml, 'utf8'),
         });
-        seeded.push('GitHub CLI token');
+        seeded.push('GitHub CLI login');
       }
     }
 
@@ -1006,12 +1013,12 @@ export class ContainerManager {
         container: containerConfig,
       };
 
-      const credNote = seeded.length > 0 ? ` Copied ${seeded.join(', ')}.` : '';
+      const credNote = formatCopiedCredentialsNote(seeded);
       return {
         ok: true,
         endpoint,
         seededCredentials: seeded,
-        message: `${label} is running in ${runtimeLabel(chosenRuntime)} and connected to Ember.${credNote}`,
+        message: `${label} is running in ${runtimeLabel(chosenRuntime)} and connected to Ember.${credNote ? ` ${credNote}` : ''}`,
       };
     } catch (error) {
       // Roll back partial container & newly-created volumes so failures never leave orphans.

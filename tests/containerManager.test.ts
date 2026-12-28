@@ -3,7 +3,12 @@ import { createHash, createHmac } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ContainerManager, defaultProbeHealth, extractSafeGitIdentity } from '../electron/containerManager';
+import {
+  ContainerManager,
+  defaultProbeHealth,
+  extractSafeGitIdentity,
+  formatCopiedCredentialsNote,
+} from '../electron/containerManager';
 import type { ContainerCommandRunner } from '../electron/containerRuntime';
 import type { PiEndpoint } from '../electron/transport';
 
@@ -207,7 +212,8 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     if (!created.ok) return;
     expect(created.endpoint.url).toBe('http://127.0.0.1:45123');
     expect(created.endpoint.container?.containerName).toBe('ember-kiln-research-box');
-    expect(created.seededCredentials).toEqual(['model provider credentials', 'GitHub CLI token']);
+    expect(created.seededCredentials).toEqual(['AI provider logins', 'GitHub CLI login']);
+    expect(created.message).toContain('Copied your AI provider logins and GitHub CLI login into the container.');
 
     // Verify stdin seed container carried hearth.token, auth.json, custom-providers.json, and quoted gh-hosts.yml.
     const seedCmd = commands.find((c) => c.file === 'podman' && c.args.includes('--rm') && c.args.includes('-i'));
@@ -623,5 +629,18 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     expect(recreateRun?.args).toContain('127.0.0.1:48002:3002');
     expect(recreateRun?.args[recreateRun.args.indexOf('--cpus') + 1]).toBe('4');
     expect(recreateRun?.args[recreateRun.args.indexOf('--memory') + 1]).toBe('4096m');
+  });
+
+  test('formatCopiedCredentialsNote writes a natural sentence for 0, 1, 2, or 3 items', () => {
+    expect(formatCopiedCredentialsNote([])).toBe('');
+    expect(formatCopiedCredentialsNote(['AI provider logins'])).toBe(
+      'Copied your AI provider logins into the container.'
+    );
+    expect(formatCopiedCredentialsNote(['AI provider logins', 'Git name & email'])).toBe(
+      'Copied your AI provider logins and Git name & email into the container.'
+    );
+    expect(
+      formatCopiedCredentialsNote(['AI provider logins', 'Git name & email', 'GitHub CLI login'])
+    ).toBe('Copied your AI provider logins, Git name & email, and GitHub CLI login into the container.');
   });
 });

@@ -196,7 +196,7 @@ describe('mockPi container bridge parity', () => {
       if (!first.ok) throw new Error('expected ok');
       expect(first.endpoint.container?.workspaceHostPath).toBe('/workspace/app');
       expect(first.endpoint.container?.workspaceReadOnly).toBe(true);
-      expect(first.seededCredentials).toEqual(['model provider credentials']);
+      expect(first.seededCredentials).toEqual(['AI provider logins']);
 
       const second = await bridge.createContainerKiln!({
         label: 'Sandbox',

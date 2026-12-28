@@ -2965,9 +2965,9 @@ export const bridge: EmberBridge = {
       ghToken: request.passthrough?.ghToken === true,
     };
     const seededCredentials: string[] = [];
-    if (passthrough.providers) seededCredentials.push('model provider credentials');
-    if (passthrough.gitIdentity) seededCredentials.push('Git author name/email');
-    if (passthrough.ghToken) seededCredentials.push('GitHub CLI token');
+    if (passthrough.providers) seededCredentials.push('AI provider logins');
+    if (passthrough.gitIdentity) seededCredentials.push('Git name & email');
+    if (passthrough.ghToken) seededCredentials.push('GitHub CLI login');
     const endpoint: import('../types').PiEndpoint = {
       id: `pi:${containerName}`,
       label,
