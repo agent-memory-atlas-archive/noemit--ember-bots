@@ -138,6 +138,8 @@ const ember = {
     alsoSaveLocally = false
   ): Promise<CopyHostProvidersResult> =>
     ipcRenderer.invoke('ember:containers:copy-host-providers', { endpointId, providerIds, alsoSaveLocally }),
+  logCrash: (entry: { source: string; message: string; stack?: string; componentStack?: string }): Promise<void> =>
+    ipcRenderer.invoke('ember:log-crash', entry),
 };
 
 contextBridge.exposeInMainWorld('ember', ember);

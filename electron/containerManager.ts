@@ -113,6 +113,10 @@ export type ContainerManagerOptions = {
   bundledLinuxBinaryPath?: string;
   /** Architecture of `bundledLinuxBinaryPath`; defaults to `process.arch`. */
   bundledLinuxBinaryArch?: string;
+  /** Dev-only override: use a locally compiled Linux Kiln binary on any host platform instead of downloading a release. */
+  devLinuxBinaryPath?: string;
+  /** Architecture of `devLinuxBinaryPath`; inferred from filename (`arm64` vs `x64`) when omitted. */
+  devLinuxBinaryArch?: 'arm64' | 'x64';
   releaseBaseUrl?: string;
   host?: HostEnvironmentInfo;
   runner?: ContainerCommandRunner;
@@ -530,6 +534,27 @@ export class ContainerManager {
     const bundledArch: 'arm64' | 'x64' =
       (this.opts.bundledLinuxBinaryArch ?? process.arch) === 'arm64' ? 'arm64' : 'x64';
     const versionTag = (this.opts.appVersion || 'local').replace(/[^a-zA-Z0-9._-]/g, '-');
+
+    // Dev-only override: use a locally built Linux Kiln binary (e.g. via EMBER_DEV_LINUX_KILN)
+    // instead of downloading a published GitHub release.
+    if (this.opts.devLinuxBinaryPath && fs.existsSync(this.opts.devLinuxBinaryPath)) {
+      const devArch: 'arm64' | 'x64' =
+        this.opts.devLinuxBinaryArch ??
+        (path.basename(this.opts.devLinuxBinaryPath).includes('arm64') ? 'arm64' : 'x64');
+      const shortHash = createHash('sha256')
+        .update(fs.readFileSync(this.opts.devLinuxBinaryPath))
+        .digest('hex')
+        .slice(0, 10);
+      const platform: ContainerPlatform | undefined =
+        devArch !== hostArch ? (devArch === 'x64' ? 'linux/amd64' : 'linux/arm64') : undefined;
+      onProgress?.({ step: `Using local dev Kiln Linux binary (${devArch}).`, kind: 'step' });
+      return {
+        binaryPath: this.opts.devLinuxBinaryPath,
+        filename: `tinder-linux-${devArch}`,
+        versionTag: `dev-${shortHash}`,
+        ...(platform ? { platform } : {}),
+      };
+    }
 
     // On Linux with matching arch, reuse the already-bundled Kiln/Tinder binary if available.
     if (

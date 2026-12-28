@@ -1294,6 +1294,8 @@ export type EmberBridge = {
     providerIds: string[],
     alsoSaveLocally?: boolean
   ): Promise<CopyHostProvidersResult>;
+  /** Append a renderer crash/error entry to the local data dir's crash.log (never transmitted). */
+  logCrash?(entry: { source: string; message: string; stack?: string; componentStack?: string }): Promise<void>;
 };
 
 declare global {

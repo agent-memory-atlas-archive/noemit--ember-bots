@@ -1042,6 +1042,9 @@ const createWindow = (): BrowserWindow => {
     void openTarget(url);
     return { action: 'deny' };
   });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    appendCrashLog('renderer:gone', `reason=${details.reason} exitCode=${details.exitCode}`);
+  });
   win.webContents.on('did-create-window', (childWindow) => {
     childWindow.webContents.on('will-navigate', (event, url) => {
       if (!isAllowedDocPopoutUrl(url, rendererFile())) event.preventDefault();
@@ -1628,6 +1631,63 @@ ipcMain.handle('ember:share:list', (event) => {
   return sessionShareManager.list();
 });
 
+const CRASH_LOG_MAX_BYTES = 1 * 1024 * 1024;
+const trimCrashField = (value: unknown, maxLen: number): string =>
+  typeof value === 'string' ? value.slice(0, maxLen) : '';
+
+const appendCrashLog = (source: string, message: string, stack?: string, componentStack?: string): void => {
+  try {
+    const file = path.join(emberHome, 'crash.log');
+    fs.mkdirSync(emberHome, { recursive: true, mode: 0o700 });
+    try {
+      const stat = fs.statSync(file);
+      if (stat.size > CRASH_LOG_MAX_BYTES) fs.truncateSync(file, 0);
+    } catch {
+      // file does not exist yet
+    }
+    const lines = [
+      `[${new Date().toISOString()}] [${trimCrashField(source, 64) || 'unknown'}] ${trimCrashField(message, 2000)}`,
+    ];
+    const cleanStack = trimCrashField(stack, 8000).trim();
+    if (cleanStack) lines.push(cleanStack);
+    const cleanComponentStack = trimCrashField(componentStack, 8000).trim();
+    if (cleanComponentStack) lines.push(`ComponentStack:${cleanComponentStack}`);
+    lines.push('');
+    fs.appendFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600 });
+  } catch {
+    // never let crash logging itself throw
+  }
+};
+
+process.on('uncaughtException', (error) => {
+  appendCrashLog('main:uncaughtException', error.message || String(error), error.stack);
+});
+process.on('unhandledRejection', (reason) => {
+  const err = reason instanceof Error ? reason : null;
+  appendCrashLog('main:unhandledRejection', err?.message || String(reason), err?.stack);
+});
+
+ipcMain.handle('ember:log-crash', (event, entry: unknown) => {
+  assertTrustedSender(event);
+  if (!entry || typeof entry !== 'object') return;
+  const record = entry as Record<string, unknown>;
+  appendCrashLog(
+    trimCrashField(record.source, 64) || 'renderer',
+    trimCrashField(record.message, 2000) || 'Unknown renderer error',
+    trimCrashField(record.stack, 8000),
+    trimCrashField(record.componentStack, 8000)
+  );
+});
+
+const devLinuxBinaryPath =
+  !app.isPackaged && process.env.EMBER_DEV_LINUX_KILN?.trim()
+    ? path.resolve(process.env.EMBER_DEV_LINUX_KILN.trim())
+    : undefined;
+const devLinuxBinaryArch =
+  process.env.EMBER_DEV_LINUX_KILN_ARCH === 'arm64' || process.env.EMBER_DEV_LINUX_KILN_ARCH === 'x64'
+    ? process.env.EMBER_DEV_LINUX_KILN_ARCH
+    : undefined;
+
 const containerManager = new ContainerManager({
   emberHome,
   appVersion: app.getVersion(),
@@ -1635,6 +1695,7 @@ const containerManager = new ContainerManager({
     process.platform === 'linux'
       ? path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'build', 'harness'), 'kiln')
       : undefined,
+  ...(devLinuxBinaryPath ? { devLinuxBinaryPath, ...(devLinuxBinaryArch ? { devLinuxBinaryArch } : {}) } : {}),
 });
 
 const maskSingleEndpoint = (endpoint: PiEndpoint): PiEndpoint =>
