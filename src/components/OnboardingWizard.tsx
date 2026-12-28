@@ -807,7 +807,7 @@ const SETUP_ROLE_EXPLANATIONS: Record<
 > = {
   container: {
     lead: 'Recommended for new users — we’ll set everything up for you.',
-    body: 'Agents can modify files, install tools, and run commands. That gives you superpowers, but it also carries some risk if you run them directly on your computer. The solution? Running inside a container puts your bots in an isolated sandbox on this computer so they can work safely without touching the rest of your system.',
+    body: 'Bots can modify files, install tools, and run commands. That gives you superpowers, but it also carries some risk if you run them directly on your computer. The solution? Running inside a container puts your bots in an isolated sandbox on this computer so they can work safely without touching the rest of your system. We’ll copy over any existing logins you have on your current computer and you can decide if you want to use them in the container.',
   },
   local: {
     lead: 'Direct access to your computer, with real trade-offs.',
@@ -1180,7 +1180,7 @@ function ContainerConnection({
       <div className="flex flex-col gap-2">
         <h3 className="text-2xl font-semibold">Set up a container</h3>
         <p className="text-base leading-relaxed text-muted-foreground">
-          Agents can do things like modify and update files. This gives you superpowers — but it also has some risk. To make it safe, we run the agents inside a sandbox called a container. Click Start below to start your container.
+          Bots can do things like modify and update files. This gives you superpowers — but it also has some risk. To make it safe, we run the bots inside a sandbox called a container. Click Start below to start your container.
         </p>
       </div>
       {existingContainers.length > 0 ? (

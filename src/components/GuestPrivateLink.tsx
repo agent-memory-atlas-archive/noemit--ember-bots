@@ -21,20 +21,20 @@ const primaryConfig = (
       return {
         badge: 'Request screenshot',
         action: 'screenshot',
-        title: 'Private host link — pre-fill a request asking the agent for an inline screenshot',
+        title: 'Private host link — pre-fill a request asking the bot for an inline screenshot',
       };
     case 'local-image':
       return {
         badge: 'Show inline',
         action: 'show-image',
-        title: 'Local image on host — pre-fill a request asking the agent to show it inline',
+        title: 'Local image on host — pre-fill a request asking the bot to show it inline',
       };
     case 'local-doc':
     case 'local-file':
       return {
         badge: 'Ask to show',
         action: 'show-file',
-        title: 'Local file on host — pre-fill a request asking the agent for an excerpt',
+        title: 'Local file on host — pre-fill a request asking the bot for an excerpt',
       };
   }
 };
@@ -147,7 +147,7 @@ export default function GuestPrivateLink({ target, kind, children, className }: 
                 className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-accent"
               >
                 <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span>Ask agent for excerpt</span>
+                <span>Ask bot for excerpt</span>
               </button>
             )}
             <button

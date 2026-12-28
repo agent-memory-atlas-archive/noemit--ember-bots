@@ -247,7 +247,7 @@ describe('Container endpoint UI', () => {
     expect(html).toContain('uv');
     expect(html).toContain('Minimal');
     expect(html).toContain('Empty workspace');
-    expect(html).toContain('Your agent can create files in the workspace, but you start from zero.');
+    expect(html).toContain('Your bot can create files in the workspace, but you start from zero.');
     expect(html).toContain('Special Folder');
     expect(html).toContain('Pick the folder for your container. You’ll be able to access these files both on your computer and on the container.');
     expect(html).toContain('Model provider credentials');

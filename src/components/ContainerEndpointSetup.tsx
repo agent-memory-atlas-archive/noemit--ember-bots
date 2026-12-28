@@ -645,7 +645,7 @@ export default function ContainerEndpointSetup({
                 >
                   <span className="font-medium text-foreground">Empty workspace</span>
                   <span className="mt-0.5 text-[11px] text-muted-foreground">
-                    Your agent can create files in the workspace, but you start from zero.
+                    Your bot can create files in the workspace, but you start from zero.
                   </span>
                 </button>
                 <button
@@ -702,7 +702,7 @@ export default function ContainerEndpointSetup({
                       disabled={busy}
                       className="accent-highlight"
                     />
-                    <span>Read-only (your agent can view files in this folder, but cannot change them)</span>
+                    <span>Read-only (your bot can view files in this folder, but cannot change them)</span>
                   </label>
                 </div>
               ) : null}
