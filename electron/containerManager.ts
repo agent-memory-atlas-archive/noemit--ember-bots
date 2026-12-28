@@ -248,11 +248,36 @@ export const defaultProbeHealth = async (
   }
 };
 
-export const formatCopiedCredentialsNote = (items: string[]): string => {
+export const formatCopiedCredentialsNote = (items: string[], providerCount = 0): string => {
   if (items.length === 0) return '';
-  if (items.length === 1) return `Copied your ${items[0]} into the container.`;
-  if (items.length === 2) return `Copied your ${items[0]} and ${items[1]} into the container.`;
-  return `Copied your ${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]} into the container.`;
+  const hasProviders = items.includes('AI provider logins');
+  const extras = items.filter((item) => item !== 'AI provider logins');
+
+  if (hasProviders) {
+    const providerPhrase =
+      providerCount > 0
+        ? `${providerCount} ${providerCount === 1 ? 'AI provider' : 'AI providers'}`
+        : 'your AI provider logins';
+    if (extras.length === 0) {
+      const pronoun = providerCount === 1 ? 'it' : 'them';
+      return `Ember Bots found ${providerPhrase} and copied ${pronoun} to your container to help you get set up faster.`;
+    }
+    const extraPhrases = extras.map((item) => `your ${item}`);
+    const allItems = [providerPhrase, ...extraPhrases];
+    const list =
+      allItems.length === 2
+        ? `${allItems[0]} and ${allItems[1]}`
+        : `${allItems.slice(0, -1).join(', ')}, and ${allItems[allItems.length - 1]}`;
+    return `Ember Bots found ${list}, and copied them to your container to help you get set up faster.`;
+  }
+
+  const list =
+    extras.length === 1
+      ? extras[0]
+      : extras.length === 2
+        ? `${extras[0]} and ${extras[1]}`
+        : `${extras.slice(0, -1).join(', ')}, and ${extras[extras.length - 1]}`;
+  return `Ember Bots copied your ${list} to your container to help you get set up faster.`;
 };
 
 const parseGitConfigValue = (rawValue: string): string => {
@@ -686,11 +711,12 @@ export class ContainerManager {
   private async buildSeedPayload(
     token: string,
     passthrough: ContainerCredentialPassthrough
-  ): Promise<{ stdinPayload: string; seeded: string[] }> {
+  ): Promise<{ stdinPayload: string; seeded: string[]; providerCount: number }> {
     const entries: Array<{ key: string; mode: string; content: Buffer }> = [
       { key: 'hearth.token', mode: '0600', content: Buffer.from(`${token}\n`, 'utf8') },
     ];
     const seeded: string[] = [];
+    let providerCount = 0;
 
     if (passthrough.providers) {
       const mergedAuth: Record<string, unknown> = {};
@@ -710,7 +736,8 @@ export class ContainerManager {
           mergedAuth[providerId] = entry.credential;
         }
       }
-      if (Object.keys(mergedAuth).length > 0) {
+      providerCount = Object.keys(mergedAuth).length;
+      if (providerCount > 0) {
         entries.push({
           key: 'auth.json',
           mode: '0600',
@@ -759,7 +786,7 @@ export class ContainerManager {
     const stdinPayload =
       entries.map((entry) => `${entry.key}:${entry.mode}:${entry.content.toString('base64')}`).join('\n') +
       '\n';
-    return { stdinPayload, seeded };
+    return { stdinPayload, seeded, providerCount };
   }
 
   private async runtimeHasCollision(
@@ -923,7 +950,7 @@ export class ContainerManager {
             : 'Initializing container storage and access token…',
         kind: 'step',
       });
-      const { stdinPayload, seeded } = await this.buildSeedPayload(token, passthrough);
+      const { stdinPayload, seeded, providerCount } = await this.buildSeedPayload(token, passthrough);
       const seedSpec = seedContainerVolumesCommand({
         runtime: chosenRuntime,
         hostPlatform: this.host.platform,
@@ -1013,7 +1040,7 @@ export class ContainerManager {
         container: containerConfig,
       };
 
-      const credNote = formatCopiedCredentialsNote(seeded);
+      const credNote = formatCopiedCredentialsNote(seeded, providerCount);
       return {
         ok: true,
         endpoint,

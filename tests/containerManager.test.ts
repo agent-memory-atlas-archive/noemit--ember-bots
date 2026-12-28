@@ -213,7 +213,9 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     expect(created.endpoint.url).toBe('http://127.0.0.1:45123');
     expect(created.endpoint.container?.containerName).toBe('ember-kiln-research-box');
     expect(created.seededCredentials).toEqual(['AI provider logins', 'GitHub CLI login']);
-    expect(created.message).toContain('Copied your AI provider logins and GitHub CLI login into the container.');
+    expect(created.message).toMatch(
+      /Ember Bots found \d+ AI providers? and your GitHub CLI login, and copied them to your container to help you get set up faster\./
+    );
 
     // Verify stdin seed container carried hearth.token, auth.json, custom-providers.json, and quoted gh-hosts.yml.
     const seedCmd = commands.find((c) => c.file === 'podman' && c.args.includes('--rm') && c.args.includes('-i'));
@@ -631,16 +633,24 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     expect(recreateRun?.args[recreateRun.args.indexOf('--memory') + 1]).toBe('4096m');
   });
 
-  test('formatCopiedCredentialsNote writes a natural sentence for 0, 1, 2, or 3 items', () => {
+  test('formatCopiedCredentialsNote writes a natural sentence with provider counts', () => {
     expect(formatCopiedCredentialsNote([])).toBe('');
-    expect(formatCopiedCredentialsNote(['AI provider logins'])).toBe(
-      'Copied your AI provider logins into the container.'
+    expect(formatCopiedCredentialsNote(['AI provider logins'], 1)).toBe(
+      'Ember Bots found 1 AI provider and copied it to your container to help you get set up faster.'
     );
-    expect(formatCopiedCredentialsNote(['AI provider logins', 'Git name & email'])).toBe(
-      'Copied your AI provider logins and Git name & email into the container.'
+    expect(formatCopiedCredentialsNote(['AI provider logins'], 5)).toBe(
+      'Ember Bots found 5 AI providers and copied them to your container to help you get set up faster.'
+    );
+    expect(formatCopiedCredentialsNote(['AI provider logins', 'Git name & email'], 5)).toBe(
+      'Ember Bots found 5 AI providers and your Git name & email, and copied them to your container to help you get set up faster.'
     );
     expect(
-      formatCopiedCredentialsNote(['AI provider logins', 'Git name & email', 'GitHub CLI login'])
-    ).toBe('Copied your AI provider logins, Git name & email, and GitHub CLI login into the container.');
+      formatCopiedCredentialsNote(['AI provider logins', 'Git name & email', 'GitHub CLI login'], 3)
+    ).toBe(
+      'Ember Bots found 3 AI providers, your Git name & email, and your GitHub CLI login, and copied them to your container to help you get set up faster.'
+    );
+    expect(formatCopiedCredentialsNote(['Git name & email'])).toBe(
+      'Ember Bots copied your Git name & email to your container to help you get set up faster.'
+    );
   });
 });
