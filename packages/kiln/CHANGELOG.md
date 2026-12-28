@@ -1,5 +1,18 @@
 ## Unreleased
 
+## 1.18.0 — 2026-12-28
+
+### Added
+- `POST /providers/:id/test` runs a minimal live completion against a provider's active credential to verify API keys and subscriptions.
+- Share-session policy guardrails (`chat-only`, `owner-approved`, `keep-current`) for end-to-end encrypted guest sessions, keeping owner-only approvals and dropping queued guest prompts when sharing ends.
+
+### Changed
+- Removed the retired in-Kiln HTTP sharing routes in favor of the outbound encrypted relay.
+- Extended per-model custom provider overrides with compatibility, sampling, and pricing settings.
+
+### Fixed
+- Auto-wakes reopened Kiln background threads and hardens share-exposed tool call ownership after sharing stops.
+
 ## 1.17.0 — 2026-12-20
 
 ### Added

@@ -1,5 +1,31 @@
 ## Unreleased
 
+## 1.30.0 — 2026-12-28
+
+Includes Kiln 1.18.0. If you run Kiln separately, update it to use live provider testing and encrypted guest session sharing.
+
+### Added
+- **Sandboxed containers in onboarding and Settings → Computers:** create an isolated local Linux Kiln container (Apple container on macOS 26+, Podman, or Docker), choose an empty workspace volume or mount a folder from your computer before starting, copy existing AI provider logins and Git name & email into the container, and run with **YOLO** mode enabled by default.
+- **Live provider validation:** test any saved provider credential or subscription directly from onboarding or **Settings → Providers** with a real minimal completion (`POST /providers/:id/test`), instead of guessing from a static model list.
+- **End-to-end encrypted guest session sharing:** invite one browser guest to a Kiln chat through `share.getemberbots.com` with full conversation paging, share-scoped tool policies, and automatic teardown of guest permissions when sharing ends.
+- **Settings → Updates** tab for checking desktop update status and preferences.
+- **Local crash log and recovery screen:** unexpected renderer or main-process errors are saved locally to `crash.log` (never transmitted) with a calm Reload + Copy recovery screen.
+
+### Changed
+- **Smoother streaming and tool transitions:** bursty model responses reveal smoothly at display refresh rate, and new streaming blocks, thinking panels, and live tool tails animate cleanly instead of snapping.
+- **Cleaner defaults:** tool calls and thinking blocks are now hidden by default for new installs (existing saved view settings stay unchanged).
+- Renamed **Mute / Unmute session** to **Don’t notify about new messages** and **Notify me of unread messages**.
+- Removed the confusing copy-prompt buttons from the static HTML preview notice.
+- Upgraded Electron to 45.8.2.
+
+### Fixed
+- **Mark all as read** now always covers the newest finished reply in an open transcript, even before the session list poll catches up.
+- Selecting an existing stopped container during onboarding now starts it instead of stalling, and containers that already copied host providers no longer show the redundant import prompt.
+- Fixed Ollama onboarding validation key tracking, `404 provider not found` classification during provider tests, and atomic container settings persistence.
+- Hardened the share relay against request abuse and removed the retired in-Kiln sharing endpoints.
+
+**Windows:** The installer and portable ZIP are unsigned. Windows may warn about an unknown publisher. Download updates manually from [Releases](https://github.com/noemit/ember-bots/releases/latest).
+
 ## 1.29.0 — 2026-12-20
 
 Includes Kiln 1.17.0. If you run Kiln separately, update it to use the new custom model settings.
