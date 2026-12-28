@@ -258,6 +258,20 @@ describe('Container endpoint UI', () => {
     expect(html).toContain('role="group" aria-label="Memory limit"');
     expect(html).toContain('Create container');
     expect(html).not.toContain('type="number"');
+
+    const simpleHtml = withWindow(makeDesktopBridge(), () =>
+      renderToStaticMarkup(
+        <ContainerEndpointSetup
+          simple
+          initialProbe={readyProbe}
+          existingLabels={['Sandbox']}
+          onCreated={() => {}}
+        />
+      )
+    );
+    expect(simpleHtml).toContain('Empty workspace');
+    expect(simpleHtml).toContain('Special Folder');
+    expect(simpleHtml).toContain('Start');
   });
 
   test('ContainerEndpointSetup handles stopped runtime, missing runtime install command, and missing desktop bridge without infinite spinner', () => {

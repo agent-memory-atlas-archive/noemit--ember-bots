@@ -86,7 +86,7 @@ describe('which steps to draw', () => {
     }
   });
 
-  test('container setup includes container creation, naming computers, followed by providers, model and workspace', () => {
+  test('container setup includes container creation, naming computers, providers, and model without a redundant final workspace step', () => {
     const steps = stepsFor(world({ localReady: true }), true, 'container');
     expect(steps.map((step) => step.id)).toEqual([
       'welcome',
@@ -95,7 +95,6 @@ describe('which steps to draw', () => {
       'hosts',
       'providers',
       'model',
-      'first-agent',
       'updates',
       'privacy',
     ]);
@@ -192,6 +191,8 @@ describe('explicit onboarding model choice', () => {
     expect(setupComplete('local', true, true, true)).toBe(true);
     expect(setupComplete('remote', true, false, false)).toBe(true);
     expect(setupComplete('remote', false, true, true)).toBe(false);
+    expect(setupComplete('container', true, true, false)).toBe(true);
+    expect(setupComplete('container', true, false, true)).toBe(false);
   });
   test('selectPopularProviders picks top 5 in priority order and fills from remaining catalog', () => {
     const full = [

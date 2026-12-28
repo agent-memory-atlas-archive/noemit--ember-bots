@@ -265,6 +265,10 @@ export default function ContainerEndpointSetup({
 
   const handleQuickStart = async () => {
     if (!window.ember?.createContainerKiln || busy || probing || !selectedEntry) return;
+    if (workspaceMode === 'folder' && !workspaceHostPath.trim()) {
+      setErrorMessage('Choose or enter a folder on this computer, or switch to Empty workspace.');
+      return;
+    }
     setCreating(true);
     setErrorMessage('');
     setProgressLogs([]);
@@ -312,6 +316,9 @@ export default function ContainerEndpointSetup({
         label: trimmed,
         runtime: activeRuntime.runtime,
         preset: 'developer',
+        ...(workspaceMode === 'folder'
+          ? { workspaceHostPath: workspaceHostPath.trim(), workspaceReadOnly }
+          : {}),
         cpus: 2,
         memoryMb: 4096,
         lifetime: 'ember',
@@ -359,15 +366,97 @@ export default function ContainerEndpointSetup({
             Open Ember Bots on the desktop to start a container on this computer.
           </p>
         ) : canAutoStart ? (
-          <Button
-            type="button"
-            size="lg"
-            disabled={busy || probing}
-            onClick={() => void handleQuickStart()}
-          >
-            {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
-            {busy ? 'Starting container…' : 'Start'}
-          </Button>
+          <div className="flex w-full flex-col items-start gap-4">
+            <div className="w-full space-y-2 text-xs">
+              <span className="text-sm font-medium text-foreground">Workspace</span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Workspace">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setWorkspaceMode('isolated');
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  aria-pressed={workspaceMode === 'isolated'}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded-md border p-3 text-left transition-colors',
+                    workspaceMode === 'isolated' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
+                  )}
+                >
+                  <span className="text-sm font-medium text-foreground">Empty workspace</span>
+                  <span className="mt-0.5 text-xs text-muted-foreground">
+                    Your bot can create files in the workspace, but you start from zero.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setWorkspaceMode('folder');
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  aria-pressed={workspaceMode === 'folder'}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded-md border p-3 text-left transition-colors',
+                    workspaceMode === 'folder' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
+                  )}
+                >
+                  <span className="text-sm font-medium text-foreground">Special Folder</span>
+                  <span className="mt-0.5 text-xs text-muted-foreground">
+                    Pick the folder for your container. You’ll be able to access these files both on your computer and on the container.
+                  </span>
+                </button>
+              </div>
+              {workspaceMode === 'folder' ? (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={workspaceHostPath}
+                      onChange={(event) => {
+                        setWorkspaceHostPath(event.target.value);
+                        if (errorMessage) setErrorMessage('');
+                      }}
+                      placeholder="Choose a folder or paste its path"
+                      disabled={busy}
+                      className="h-9 flex-1 font-mono text-xs"
+                      aria-label="Folder for your container"
+                    />
+                    {typeof window !== 'undefined' && window.ember?.pickContainerFolder ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handlePickFolder()}
+                      >
+                        <FolderOpen className="size-3.5" aria-hidden="true" />
+                        Browse
+                      </Button>
+                    ) : null}
+                  </div>
+                  <label className={cn('flex items-center gap-2 text-xs text-muted-foreground', busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+                    <input
+                      type="checkbox"
+                      checked={workspaceReadOnly}
+                      onChange={(event) => setWorkspaceReadOnly(event.target.checked)}
+                      disabled={busy}
+                      className="accent-highlight"
+                    />
+                    <span>Read-only (your bot can view files in this folder, but cannot change them)</span>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+            <Button
+              type="button"
+              size="lg"
+              disabled={busy || probing || folderMissing}
+              onClick={() => void handleQuickStart()}
+            >
+              {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
+              {busy ? 'Starting container…' : 'Start'}
+            </Button>
+          </div>
         ) : (
           <div className="flex w-full flex-col gap-3 rounded-lg border border-border/80 bg-muted/20 p-4 text-sm">
             <p className="text-foreground">

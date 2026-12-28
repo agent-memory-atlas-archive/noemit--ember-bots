@@ -117,7 +117,8 @@ export const stepsFor = (
     if (step.id === 'updates' && !supportsUpdateChecks) return false;
     if (step.id === 'connection') return role === 'remote' || role === 'container' || !state.localReady;
     if (step.id === 'hosts') return role === 'container';
-    if (step.id === 'providers' || step.id === 'model' || step.id === 'first-agent') return role !== 'remote';
+    if (step.id === 'providers' || step.id === 'model') return role !== 'remote';
+    if (step.id === 'first-agent') return role === 'local';
     return true;
   }).map((step) => {
     if (step.id !== 'connection') return step;
@@ -180,6 +181,6 @@ export const onboardingModelReady = (model: ModelRef | undefined, models: ModelO
   Boolean(model && models.some((entry) => modelRefKey(entry) === modelRefKey(model)));
 
 export const setupComplete = (role: OnboardingSetupRole, connected: boolean, modelReady: boolean, workspaceReady: boolean): boolean =>
-  connected && (role === 'remote' || (modelReady && workspaceReady));
+  connected && (role === 'remote' || (role === 'container' ? modelReady : modelReady && workspaceReady));
 
 export const FREE_MODEL_TIP = 'Create an OpenRouter API key, find OpenRouter below, paste the key and select Save key. Choose a model ending in :free. Request limits apply and availability can change. OpenCode’s free chat models require the OpenCode app.';

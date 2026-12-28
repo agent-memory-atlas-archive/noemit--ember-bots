@@ -190,7 +190,7 @@ export default function OnboardingWizard({
   const [location, setLocation] = React.useState<{ id: string; saved?: string; folder?: string }>();
   const checked = location && location.id === target && location.saved === workspace ? location : undefined;
   const folder = checked?.folder;
-  const workspaceReady = Boolean(folder && workspace === folder);
+  const workspaceReady = isContainer ? Boolean(containerHost) : Boolean(folder && workspace === folder);
   const connected = remote
     ? Boolean(ready && host && state.loadedSessionLists.includes(host.id))
     : isContainer
@@ -324,7 +324,9 @@ export default function OnboardingWizard({
     }
     if (following) setActive(following.id);
     else if (remote) dismiss();
-    else if (target && workspace && modelReady && workspaceReady) onStartAgent({ instanceId: target, directory: project || workspace });
+    else if (target && modelReady && workspaceReady && (workspace || isContainer)) {
+      onStartAgent({ instanceId: target, directory: project || workspace || '/workspace' });
+    }
   };
 
   const retry = async () => {
@@ -466,13 +468,17 @@ export default function OnboardingWizard({
                       if (endpoint) {
                         setSandboxName(endpoint.label);
                         setLocalName(localEndpoint?.label ?? localInstance?.label ?? 'This computer');
-                        if (!endpoint.container?.workspaceHostPath && instanceDefaults[endpoint.id]?.bypass !== true) {
+                        const existingDefaults = instanceDefaults[endpoint.id];
+                        const needsBypass = !endpoint.container?.workspaceHostPath && existingDefaults?.bypass !== true;
+                        const needsWorkspace = !existingDefaults?.workspaceDirectory;
+                        if (needsBypass || needsWorkspace) {
                           void onChange({
                             instanceDefaults: {
                               ...instanceDefaults,
                               [endpoint.id]: {
-                                ...instanceDefaults[endpoint.id],
-                                bypass: true,
+                                ...existingDefaults,
+                                ...(needsWorkspace ? { workspaceDirectory: '/workspace' } : {}),
+                                ...(needsBypass ? { bypass: true } : {}),
                               },
                             },
                           });
