@@ -42,6 +42,7 @@ export type ProviderValidationSummary = {
   untestedCount: number;
   testingCount: number;
   failedCount: number;
+  unsupportedCount: number;
 };
 
 type Props = {
@@ -112,7 +113,8 @@ export const providerDisplayName = (provider: Pick<PiProviderInfo, 'id' | 'name'
 export type ProviderTestState =
   | { status: 'testing' }
   | { status: 'passed' }
-  | { status: 'failed'; error: string };
+  | { status: 'failed'; error: string }
+  | { status: 'unsupported'; error: string };
 
 /**
  * Provider credentials, one Hearth host at a time. `GET /providers` reports the saved credential
@@ -318,6 +320,16 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
       setTestStates((prev) => ({ ...prev, [stateKey]: { status: 'passed' } }));
       return;
     }
+    if (result.unsupported) {
+      setTestStates((prev) => ({
+        ...prev,
+        [stateKey]: {
+          status: 'unsupported',
+          error: `${hostLabel} is running an older Kiln that can’t test logins live. Update this Kiln to verify credentials here, or test by sending a message.`,
+        },
+      }));
+      return;
+    }
     const detail = sanitizeFailureDetail(result.error);
     const error = detail
       ? detail
@@ -351,11 +363,13 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
   let untestedCount = 0;
   let testingCount = 0;
   let failedCount = 0;
+  let unsupportedCount = 0;
   for (const entry of discoveredEntries) {
     const status = testStates[entry.key]?.status;
     if (status === 'passed') validatedCount += 1;
     else if (status === 'testing') testingCount += 1;
     else if (status === 'failed') failedCount += 1;
+    else if (status === 'unsupported') unsupportedCount += 1;
     else untestedCount += 1;
   }
   const discoveredCount = discoveredEntries.length;
@@ -366,8 +380,8 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
 
   React.useEffect(() => {
     if (!onboarding) return;
-    notifyValidation(endpointId, { discoveredCount, validatedCount, untestedCount, testingCount, failedCount });
-  }, [onboarding, endpointId, discoveredCount, validatedCount, untestedCount, testingCount, failedCount, notifyValidation]);
+    notifyValidation(endpointId, { discoveredCount, validatedCount, untestedCount, testingCount, failedCount, unsupportedCount });
+  }, [onboarding, endpointId, discoveredCount, validatedCount, untestedCount, testingCount, failedCount, unsupportedCount, notifyValidation]);
 
   const load = React.useCallback(async (id: string): Promise<PiProviderInfo[] | null> => {
     if (!mounted.current) return null;
@@ -849,16 +863,22 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
         const renderStatusCheck = (stateKey: string, name: string) => {
           const testState = testStates[stateKey];
           const failed = testState?.status === 'failed';
+          const unsupported = testState?.status === 'unsupported';
           return (
             <CheckCircle2
-              className={cn('size-4 flex-none', failed ? 'text-destructive' : 'text-success')}
-              data-provider-check={failed ? 'failed' : 'ok'}
+              className={cn(
+                'size-4 flex-none',
+                failed ? 'text-destructive' : unsupported ? 'text-muted-foreground' : 'text-success'
+              )}
+              data-provider-check={failed ? 'failed' : unsupported ? 'unsupported' : 'ok'}
               aria-label={
                 failed
                   ? `${name} test failed`
-                  : testState?.status === 'passed'
-                    ? `${name} verified`
-                    : `${name} configured`
+                  : unsupported
+                    ? `${name} could not be tested on this Kiln`
+                    : testState?.status === 'passed'
+                      ? `${name} verified`
+                      : `${name} configured`
               }
             />
           );
@@ -883,6 +903,16 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
                 data-provider-test-status="errored"
               >
                 Errored
+              </span>
+            );
+          }
+          if (testState?.status === 'unsupported') {
+            return (
+              <span
+                className="flex-none px-2 text-xs font-medium text-muted-foreground"
+                data-provider-test-status="unsupported"
+              >
+                Can’t test
               </span>
             );
           }
@@ -967,6 +997,8 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
               </div>
               {testState?.status === 'failed' ? (
                 <p role="alert" className="mt-1.5 break-words text-xs text-destructive">{testState.error}</p>
+              ) : testState?.status === 'unsupported' ? (
+                <p role="status" className="mt-1.5 break-words text-xs text-muted-foreground">{testState.error}</p>
               ) : null}
               {!provider.credential && envFallbackNotices[provider.id] && provider.envVar ? (
                 <p role="status" className="mt-1 break-words text-xs text-muted-foreground">{envFallbackNotices[provider.id]}</p>
@@ -1288,6 +1320,8 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
                           </div>
                           {testState?.status === 'failed' ? (
                             <p role="alert" className="mt-1.5 break-words text-xs text-destructive">{testState.error}</p>
+                          ) : testState?.status === 'unsupported' ? (
+                            <p role="status" className="mt-1.5 break-words text-xs text-muted-foreground">{testState.error}</p>
                           ) : null}
                         </div>
                       );
@@ -1317,6 +1351,8 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
                         </div>
                         {testState?.status === 'failed' ? (
                           <p role="alert" className="mt-1.5 break-words text-xs text-destructive">{testState.error}</p>
+                        ) : testState?.status === 'unsupported' ? (
+                          <p role="status" className="mt-1.5 break-words text-xs text-muted-foreground">{testState.error}</p>
                         ) : null}
                       </div>
                     );

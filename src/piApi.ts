@@ -1678,7 +1678,7 @@ export const piSetProviderKey = async (
 export const piTestProvider = async (
   endpointId: string,
   providerId: string
-): Promise<{ ok: boolean; status: number; model?: string; error?: string }> => {
+): Promise<{ ok: boolean; status: number; model?: string; error?: string; unsupported?: boolean }> => {
   const response = await request<{ ok?: unknown; model?: unknown; error?: unknown }>(
     endpointId,
     `/providers/${encodeURIComponent(providerId)}/test`,
@@ -1688,30 +1688,18 @@ export const piTestProvider = async (
     const rawError = providerErrorText(response.data, '');
     // Older Kiln hosts (e.g. 1.29.0 containers/remotes) do not have POST /providers/:id/test yet:
     // their generic POST /providers/* handler returns 400 "expected a credential…" (or 404).
-    // Fall back to refreshing that provider's live catalog and verifying usable models exist.
+    // Never treat a static /models/refresh catalog listing as a validated credential — report
+    // honestly that this Kiln cannot run live credential tests yet.
     const routeUnsupported =
       response.status === 404 ||
       (response.status === 400 && /expected a credential/i.test(rawError));
     if (routeUnsupported) {
-      const refreshed = await request<{ models?: Array<{ id?: unknown; provider?: unknown }> }>(
-        endpointId,
-        '/models/refresh',
-        { method: 'POST', body: { providers: [providerId] } }
-      );
-      if (refreshed.ok) {
-        const models = Array.isArray(refreshed.data?.models) ? refreshed.data.models : [];
-        const match = models.find(
-          (entry) => typeof entry?.provider === 'string' && entry.provider === providerId && typeof entry?.id === 'string'
-        );
-        if (match && typeof match.id === 'string') {
-          return { ok: true, status: refreshed.status, model: match.id };
-        }
-        return {
-          ok: false,
-          status: refreshed.status,
-          error: 'No usable models were returned for this provider. Check the credential and try again.',
-        };
-      }
+      return {
+        ok: false,
+        unsupported: true,
+        status: response.status,
+        error: 'This Kiln is running an older version that can’t test logins live. Update Kiln, or test by sending a message.',
+      };
     }
     return {
       ok: false,

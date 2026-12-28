@@ -781,6 +781,7 @@ describe('ProvidersSettings copy and credential removal UX', () => {
         untestedCount: 2,
         testingCount: 0,
         failedCount: 0,
+        unsupportedCount: 0,
       });
       expect(findButtonByText(container, 'Test all')).not.toBeNull();
 
@@ -826,6 +827,7 @@ describe('ProvidersSettings copy and credential removal UX', () => {
         untestedCount: 1,
         testingCount: 0,
         failedCount: 0,
+        unsupportedCount: 0,
       });
       expect(findButtonByText(container, 'Test all')).toBeNull();
 
@@ -859,6 +861,79 @@ describe('ProvidersSettings copy and credential removal UX', () => {
         '/providers/openai-codex/test',
         '/providers/anthropic/test',
       ]);
+    } finally {
+      await restore();
+    }
+  });
+
+  test('older Kiln hosts without /providers/:id/test show "Can’t test" instead of falsely marking Validated', async () => {
+    const validations: Array<{ validatedCount: number; unsupportedCount: number }> = [];
+    const { container, root, restore } = setupDom(async (_endpointId, path, init) => {
+      if (path === '/providers' && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            defaultModel: null,
+            providers: [
+              { id: 'openai-codex', name: 'OpenAI Codex', hasAuth: true, credential: 'oauth', envVar: null, supportsOAuth: true, apiKeyName: null },
+            ],
+          },
+        };
+      }
+      if (path === '/custom-providers' && (!init?.method || init.method === 'GET')) {
+        return { ok: true, status: 200, data: { providers: [] } };
+      }
+      if (path === '/providers/opencode-import') {
+        return { ok: true, status: 200, data: { providers: [] } };
+      }
+      if (path === '/providers/openai-codex/test' && init?.method === 'POST') {
+        return {
+          ok: false,
+          status: 400,
+          data: { error: 'expected a credential, e.g. { "type": "api_key", "key": "…" }' },
+        };
+      }
+      return { ok: false, status: 404 };
+    });
+
+    try {
+      await React.act(async () => {
+        root.render(
+          <ProvidersSettings
+            onboarding
+            initialEndpointId="pi:sandbox"
+            endpoints={[{ id: 'pi:sandbox', label: 'Sandbox', url: 'http://127.0.0.1:45123', token: 'tok' }]}
+            instances={[{ id: 'pi:sandbox', name: 'Sandbox', kind: 'pi', status: 'ready' }]}
+            onValidationChange={(_id, summary) => {
+              validations.push({ validatedCount: summary.validatedCount, unsupportedCount: summary.unsupportedCount });
+            }}
+          />,
+        );
+        await flushMicrotasks();
+      });
+
+      await React.act(async () => {
+        findByAriaLabel(container, 'Test OpenAI Subscription')!.click();
+        await flushMicrotasks();
+      });
+
+      const findTestStatus = (value: string): DomEl | null => {
+        let found: DomEl | null = null;
+        container.walk((el) => {
+          if (!found && el.getAttribute('data-provider-test-status') === value) found = el;
+        });
+        return found;
+      };
+
+      expect(findTestStatus('validated')).toBeNull();
+      const unsupportedBadge = findTestStatus('unsupported')!;
+      expect(unsupportedBadge).not.toBeNull();
+      expect(unsupportedBadge.textContent).toBe('Can’t test');
+      const statusText = findAllRoles(container, 'status').map((el) => el.textContent).join(' ');
+      expect(statusText).toContain('Sandbox');
+      expect(statusText).toContain('older Kiln');
+      expect(validations.at(-1)).toEqual({ validatedCount: 0, unsupportedCount: 1 });
     } finally {
       await restore();
     }

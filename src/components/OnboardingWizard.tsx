@@ -183,7 +183,9 @@ export default function OnboardingWizard({
   const hasVisibleProviders = providersReady && (validation ? validation.discoveredCount > 0 : true);
   const providerValidationReady =
     hasVisibleProviders &&
-    (targetInstance?.kind !== 'pi' || (validation?.validatedCount ?? 0) > 0);
+    (targetInstance?.kind !== 'pi' ||
+      (validation?.validatedCount ?? 0) > 0 ||
+      (validation?.unsupportedCount ?? 0) > 0);
   const workspace = target ? instanceDefaults[target]?.workspaceDirectory : undefined;
   const [location, setLocation] = React.useState<{ id: string; saved?: string; folder?: string }>();
   const checked = location && location.id === target && location.saved === workspace ? location : undefined;
@@ -533,7 +535,8 @@ export default function OnboardingWizard({
                           existing.validatedCount === summary.validatedCount &&
                           existing.untestedCount === summary.untestedCount &&
                           existing.testingCount === summary.testingCount &&
-                          existing.failedCount === summary.failedCount
+                          existing.failedCount === summary.failedCount &&
+                          existing.unsupportedCount === summary.unsupportedCount
                         ) {
                           return prev;
                         }

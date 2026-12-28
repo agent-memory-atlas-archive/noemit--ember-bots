@@ -212,7 +212,7 @@ test('piTestProvider posts /providers/:id/test and surfaces pass/fail results', 
   expect((await piTestProvider('pi:test', 'google')).ok).toBe(false);
 });
 
-test('piTestProvider falls back to /models/refresh when an older Kiln rejects /providers/:id/test', async () => {
+test('piTestProvider reports unsupported instead of faking validation on older Kiln hosts', async () => {
   calls.length = 0;
   (globalThis as unknown as { window: unknown }).window = {
     ember: {
@@ -225,24 +225,18 @@ test('piTestProvider falls back to /models/refresh when an older Kiln rejects /p
         if (path === '/providers/deepseek/test' && method === 'POST') {
           return { ok: false, status: 404, data: { error: 'not found' } };
         }
-        if (path === '/models/refresh' && method === 'POST') {
-          const requested = (init?.body as { providers?: string[] } | undefined)?.providers ?? [];
-          if (requested.includes('anthropic')) {
-            return { ok: true, status: 200, data: { models: [{ id: 'claude-sonnet-4-5', provider: 'anthropic' }] } };
-          }
-          return { ok: true, status: 200, data: { models: [] } };
-        }
         return { ok: false, status: 0, data: null };
       },
     },
   };
 
-  expect(await piTestProvider('pi:container', 'anthropic')).toEqual({
-    ok: true,
-    status: 200,
-    model: 'claude-sonnet-4-5',
-  });
-  const missingModels = await piTestProvider('pi:container', 'deepseek');
-  expect(missingModels.ok).toBe(false);
-  expect(missingModels.error).toContain('No usable models');
+  const old400 = await piTestProvider('pi:container', 'anthropic');
+  expect(old400.ok).toBe(false);
+  expect(old400.unsupported).toBe(true);
+  expect(old400.error).toContain('older version');
+
+  const old404 = await piTestProvider('pi:container', 'deepseek');
+  expect(old404.ok).toBe(false);
+  expect(old404.unsupported).toBe(true);
+  expect(calls.some((call) => call.path === '/models/refresh')).toBe(false);
 });
