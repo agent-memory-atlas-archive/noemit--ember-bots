@@ -463,4 +463,35 @@ describe("submission actions", () => {
     expect((await body(await api('/conversations'))).conversations.find((c: any) => c.id === worker).task.status).toBe('done');
   });
 
+  test('guest prompts are admitted only while their own share is active', async () => {
+    const conversation = await createConversation('share admission');
+    faux.setResponses([fauxAssistantMessage([fauxText('Ready.')])]);
+    const guestDraft = { type: 'input', content: 'guest prompt', guest: { name: 'Alex', shareId: 'share-wire' } };
+    const setPolicy = (active: boolean, shareId?: string) =>
+      api(`/conversations/${conversation}/share-policy`, {
+        method: 'PUT',
+        body: JSON.stringify({ active, ...(shareId ? { mode: 'owner-approved', shareId } : {}) }),
+      });
+
+    // No share at all: Kiln refuses the guest prompt rather than running it unrestricted.
+    expect((await submit(conversation, guestDraft)).status).toBe(409);
+
+    // A live share with a different id is not this guest's share.
+    await setPolicy(true, 'other-share');
+    expect((await submit(conversation, guestDraft)).status).toBe(409);
+
+    // Its own share live: admitted and answered.
+    await setPolicy(true, 'share-wire');
+    expect((await submit(conversation, guestDraft)).status).toBe(201);
+    await settle(conversation);
+    expect(await userEntries(conversation, 'guest prompt')).toBe(1);
+
+    // The share over: a late or retried guest prompt is refused, never queued for later.
+    await setPolicy(false);
+    const late = await submit(conversation, { ...guestDraft, requestId: 'guest-after-end' });
+    expect(late.status).toBe(409);
+    expect(((await body(late)) as { error?: string }).error ?? '').toMatch(/share has ended/i);
+    expect(await userEntries(conversation, 'guest prompt')).toBe(1);
+  });
+
 });

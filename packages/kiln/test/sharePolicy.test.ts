@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { Harness, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
+import { Harness, InboxDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
 import { pendingApprovals, replyApproval, setAutoAccept } from "../src/approvals";
 import { hearthRegistry } from "../src/registry";
 import {
@@ -159,5 +159,86 @@ describe("sharePolicy guardrails", () => {
       guest: { name: "   " },
     });
     expect("error" in invalid).toBe(true);
+  });
+
+  test("a tool parked during a share is never released by YOLO after sharing ends", async () => {
+    const faux = fauxProvider();
+    faux.setResponses([
+      toolCall("bash", { command: "echo guest-influenced" }),
+      fauxAssistantMessage([fauxText("Owner approved it later.")]),
+    ]);
+    const { harness, cleanup } = await openHearthHarness(faux);
+    try {
+      const root = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+      await setAutoAccept(harness, root.id, true, context);
+      await setSharePolicy(harness, root.id, { active: true, mode: "owner-approved", shareId: "share-pin" }, context);
+
+      const submission = await root.submit({ type: "input", content: "run it" }, context);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const parked = await pendingApprovals(harness, [root.id]);
+      expect(parked).toHaveLength(1);
+      expect(parked[0]?.shareExposed).toBe(true);
+
+      // Ending the share must not let YOLO release the parked, possibly guest-influenced call.
+      await setSharePolicy(harness, root.id, { active: false }, context);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(await pendingApprovals(harness, [root.id])).toHaveLength(1);
+      const entriesDuringHold = (await root.entries({}, 30, undefined, context)).items;
+      expect(entriesDuringHold.some((entry) => entry.kind === "pi.tool-result")).toBe(false);
+
+      // An explicit owner decision still settles it.
+      await replyApproval(harness, root.id, parked[0]!.key, "once");
+      const settled = await submission.wait(context);
+      expect(settled.status).toBe("done");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("queued guest prompts are dropped when sharing ends", async () => {
+    const faux = fauxProvider();
+    faux.setResponses([
+      toolCall("bash", { command: "echo owner-turn" }),
+      fauxAssistantMessage([fauxText("Owner turn done.")]),
+      fauxAssistantMessage([fauxText("Guest turn done.")]),
+    ]);
+    const { harness, cleanup } = await openHearthHarness(faux);
+    try {
+      const root = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+      await setSharePolicy(harness, root.id, { active: true, mode: "owner-approved", shareId: "share-drop" }, context);
+
+      // The owner's turn parks its bash call for approval, so the run stays busy and the guest's
+      // follow-up queues behind it instead of starting.
+      const ownerTurn = await root.submit({ type: "input", content: "owner prompt" }, context);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const parked = await pendingApprovals(harness, [root.id]);
+      expect(parked).toHaveLength(1);
+
+      await root.submit(
+        {
+          type: "input",
+          content: "guest says hi",
+          whenBusy: "followUp",
+          entry: { kind: "ember.guest-input", data: { guestName: "Alex", shareId: "share-drop" } },
+        },
+        context
+      );
+      const queuedBefore = await harness.snapshot(InboxDoc, root.id, context);
+      expect(queuedBefore?.items).toHaveLength(1);
+
+      await setSharePolicy(harness, root.id, { active: false }, context);
+      const queuedAfter = await harness.snapshot(InboxDoc, root.id, context);
+      expect(queuedAfter?.items ?? []).toHaveLength(0);
+
+      // Letting the owner's parked call finish must not conjure the guest's dropped prompt.
+      await replyApproval(harness, root.id, parked[0]!.key, "once");
+      const settled = await ownerTurn.wait(context);
+      expect(settled.status).toBe("done");
+      const entries = (await root.entries({}, 50, undefined, context)).items;
+      const guestEntries = entries.filter((entry) => JSON.stringify(entry.model ?? []).includes("guest says hi"));
+      expect(guestEntries).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
   });
 });

@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { AgentsDoc, DuplicateAgentError, promoteAgent, writeAgentsMirror } from "../../agents";
 import { AutoAcceptDoc, setAutoAccept } from "../../approvals";
-import { getSharePolicy, isSharePolicyMode, setSharePolicy } from "../../sharePolicy";
+import { getSharePolicy, isSharePolicyMode, setSharePolicy, SharePolicyDoc } from "../../sharePolicy";
 import { injectContextForInput } from "../../context";
 import { markWorkerStopped } from "../../crew";
 import { blindModelReason, contentPreviewOf, inputTextOf } from "../../images";
@@ -131,12 +131,29 @@ export const handleConversationAction = async (
     }
     const toPlace = attempt?.key === undefined ? draft : { ...draft, requestId: attempt.key };
     let submission: Submission;
+    const shareNotActive = new Error("Sharing is not active for this conversation");
     try {
       const finishHandoff = new Error("Finish the pending stop before admitting an idle input");
       const admit = () =>
         harness.commit(async (tx) => {
           const prior =
             toPlace.requestId === undefined ? undefined : await tx.submissionByRequest(conversationId, toPlace.requestId);
+          // A guest prompt may only land while its share is live. Checking inside the commit
+          // serializes against the share ending: either this admission is in the inbox when the
+          // end-of-share cleanup drops it, or the share is already over and the prompt is refused.
+          if (draft.type === "input" && !prior && draft.entry?.kind === "ember.guest-input") {
+            const sharePolicy = await tx.doc(SharePolicyDoc, conversationId);
+            const guestShareId =
+              draft.entry.data && typeof draft.entry.data === "object" && !Array.isArray(draft.entry.data)
+                ? (draft.entry.data as { shareId?: unknown }).shareId
+                : undefined;
+            if (
+              !sharePolicy.active ||
+              (typeof guestShareId === "string" && sharePolicy.shareId !== undefined && sharePolicy.shareId !== guestShareId)
+            ) {
+              throw shareNotActive;
+            }
+          }
           const stopQueue = await tx.doc(StopQueueDoc, conversationId);
           const meta = await tx.doc(MetaDoc, conversationId);
           const liveBefore = await tx.doc(LiveDoc, conversationId);
@@ -206,6 +223,12 @@ export const handleConversationAction = async (
       }
       submission = (await harness.submission(submissionId, context))!;
     } catch (error) {
+      if (error === shareNotActive) {
+        return json(
+          { error: "This share has ended, so Kiln did not deliver the message. Ask the session owner to share the chat again." },
+          409
+        );
+      }
       if (!(error instanceof ConversationBusy)) throw error;
       return busyRefusal(conversationId);
     }

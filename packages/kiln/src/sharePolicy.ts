@@ -3,6 +3,7 @@ import {
   defineDoc,
   defineExtension,
   hook,
+  InboxDoc,
   section,
   ToolTask,
   type ConversationId,
@@ -75,6 +76,15 @@ export const setSharePolicy = async (
       doc.shareId = next.shareId;
     } else if (!next.active) {
       delete doc.shareId;
+      // Queued guest prompts must not run once sharing is over: the guest wrote them for a shared,
+      // restricted chat, and the restrictions end with the share. Dropping them in the same commit
+      // as the policy change leaves no gap a queued prompt could slip through. Inputs already
+      // placed into a run are out of reach here; their tool calls stay owner-only via the
+      // `shareExposed` pin in the approvals gate.
+      const inbox = await tx.doc(InboxDoc, conversationId);
+      inbox.items = inbox.items.filter(
+        (item) => item.mode === "write" || item.entry?.kind !== "ember.guest-input"
+      );
     }
     doc.updatedAt = now;
     return {

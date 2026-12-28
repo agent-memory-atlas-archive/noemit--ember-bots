@@ -44,6 +44,12 @@ export type ApprovalRequest = {
   permissionRuleId?: string;
   /** Exact future command saved by a similar reply; distinct from the original once approval. */
   permissionSavedCommand?: string;
+  /**
+   * Parked while a share was active, so the call may be guest-influenced: auto-accept must never
+   * release it, even after sharing ends. Only an explicit owner decision (once/always/similar/reject)
+   * settles it. Persisted because a crash rerun reads the parked request, not the admission context.
+   */
+  shareExposed?: boolean;
 };
 
 export type ApprovalsState = { items: Record<string, ApprovalRequest> };
@@ -135,9 +141,10 @@ export const gateTool = (
       return undefined;
     };
 
-    const initialForceOwner = ownerApprovalRequired(initialSharePolicy);
+    const admittedItem = (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.items[key];
+    const initialForceOwner = ownerApprovalRequired(initialSharePolicy) || admittedItem?.shareExposed === true;
     let decision = decide(
-      (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.items[key]?.status,
+      admittedItem?.status,
       await api.snapshot(AutoAcceptDoc, api.conversationId, context),
       initialForceOwner
     );
@@ -158,6 +165,7 @@ export const gateTool = (
           arguments: (args ?? {}) as JsonObject,
           status: "pending",
           ...(binding ? { permissionBinding: binding } : {}),
+          ...(initialSharePolicy?.active ? { shareExposed: true } : {}),
         };
       }, context);
       for (;;) {
@@ -195,7 +203,9 @@ export const gateTool = (
             isError: true,
           };
         }
-        decision = decide(parked?.status, auto, ownerApprovalRequired(liveSharePolicy));
+        // A request parked while a share was active stays owner-only even after sharing ends:
+        // its arguments may come from a guest's prompts, so YOLO must never release it later.
+        decision = decide(parked?.status, auto, ownerApprovalRequired(liveSharePolicy) || parked?.shareExposed === true);
         if (decision !== undefined) break;
         await sleep(POLL_MS);
       }
