@@ -35,8 +35,8 @@ type Props = {
 
 const DEFAULTS: ViewSettingsPatch = {
   showActivityRail: true,
-  reasoningDisplay: 'collapsed',
-  hideToolCalls: false,
+  reasoningDisplay: 'hidden',
+  hideToolCalls: true,
   showQuestions: true,
   expandToolCalls: false,
   toolDisplay: 'collapsed',

@@ -16,8 +16,8 @@ export const DEFAULT_SETTINGS: EmberSettings = {
   sessionWindowHours: 48,
   hiddenInstances: [],
   dismissedOutages: [],
-  hideToolCalls: false,
-  reasoningDisplay: 'collapsed',
+  hideToolCalls: true,
+  reasoningDisplay: 'hidden',
   showQuestions: true,
   expandToolCalls: false,
   // The fold is something a reader opts into: the list is what the transcript has always drawn.

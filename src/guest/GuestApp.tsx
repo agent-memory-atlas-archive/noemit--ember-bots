@@ -43,8 +43,8 @@ import {
 } from './guestBridge';
 
 const DEFAULT_GUEST_VIEW: ViewSettings = {
-  reasoningDisplay: 'collapsed',
-  hideToolCalls: false,
+  reasoningDisplay: 'hidden',
+  hideToolCalls: true,
   showQuestions: true,
   expandToolCalls: false,
   toolDisplay: 'list',
