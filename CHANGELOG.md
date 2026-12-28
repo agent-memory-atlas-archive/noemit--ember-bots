@@ -9,6 +9,7 @@ Includes Kiln 1.18.0. If you run Kiln separately, update it to use live provider
 - **Live provider validation:** test any saved provider credential or subscription directly from onboarding or **Settings → Providers** with a real minimal completion (`POST /providers/:id/test`), instead of guessing from a static model list.
 - **End-to-end encrypted guest session sharing:** invite one browser guest to a Kiln chat through `share.getemberbots.com` with full conversation paging, share-scoped tool policies, and automatic teardown of guest permissions when sharing ends.
 - **Settings → Updates** tab for checking desktop update status and preferences.
+- **Linux `.deb` package (`Ember-linux-x64.deb`):** native Debian/Ubuntu package with declared dependencies and no FUSE 2 requirement, alongside `Ember-linux-x64.AppImage` (which can also run without FUSE via `APPIMAGE_EXTRACT_AND_RUN=1`) and `Ember-linux-x64.tar.gz`.
 - **Local crash log and recovery screen:** unexpected renderer or main-process errors are saved locally to `crash.log` (never transmitted) with a calm Reload + Copy recovery screen.
 
 ### Changed

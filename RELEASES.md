@@ -18,13 +18,13 @@ still needs its own authorization.
 | --- | --- | --- |
 | macOS Apple Silicon | [Ember-macos-arm64.dmg](https://github.com/noemit/ember-bots/releases/latest/download/Ember-macos-arm64.dmg) | [Ember-macos-arm64.zip](https://github.com/noemit/ember-bots/releases/latest/download/Ember-macos-arm64.zip) |
 | Windows x64 | [Ember-windows-x64-setup.exe](https://github.com/noemit/ember-bots/releases/latest/download/Ember-windows-x64-setup.exe) | [Ember-windows-x64.zip](https://github.com/noemit/ember-bots/releases/latest/download/Ember-windows-x64.zip) |
-| Linux x64 | [Ember-linux-x64.AppImage](https://github.com/noemit/ember-bots/releases/latest/download/Ember-linux-x64.AppImage) | [Ember-linux-x64.tar.gz](https://github.com/noemit/ember-bots/releases/latest/download/Ember-linux-x64.tar.gz) |
+| Linux x64 | [Ember-linux-x64.AppImage](https://github.com/noemit/ember-bots/releases/latest/download/Ember-linux-x64.AppImage) | [Ember-linux-x64.deb](https://github.com/noemit/ember-bots/releases/latest/download/Ember-linux-x64.deb), [Ember-linux-x64.tar.gz](https://github.com/noemit/ember-bots/releases/latest/download/Ember-linux-x64.tar.gz) |
 
 Standalone Tinder uses the same prefix: [tinder-macos-arm64](https://github.com/noemit/ember-bots/releases/latest/download/tinder-macos-arm64),
 [tinder-windows-x64.exe](https://github.com/noemit/ember-bots/releases/latest/download/tinder-windows-x64.exe),
 [tinder-linux-x64](https://github.com/noemit/ember-bots/releases/latest/download/tinder-linux-x64).
-These nine desktop and CLI downloads remain required. From **1.28.0**, also require the Android
-APK below (ten downloads total). Do not add it to older releases or advertise a permanent link
+These ten desktop and CLI downloads remain required (from **1.30.0**, Linux also includes `Ember-linux-x64.deb` so Debian/Ubuntu users do not need FUSE 2). From **1.28.0**, also require the Android
+APK below (eleven downloads total from 1.30.0). Do not add it to older releases or advertise a permanent link
 on the website before the first release containing it is Latest.
 
 ## Android

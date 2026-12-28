@@ -10,7 +10,7 @@ import { androidName, requiresAndroid, verifyApk } from './android-apk.mjs';
 export const required = {
   macos: ['Ember-macos-arm64.dmg', 'Ember-macos-arm64.zip', 'tinder-macos-arm64'],
   windows: ['Ember-windows-x64-setup.exe', 'Ember-windows-x64.zip', 'tinder-windows-x64.exe'],
-  linux: ['Ember-linux-x64.AppImage', 'Ember-linux-x64.tar.gz', 'tinder-linux-x64'],
+  linux: ['Ember-linux-x64.AppImage', 'Ember-linux-x64.deb', 'Ember-linux-x64.tar.gz', 'tinder-linux-x64'],
   android: [androidName],
 };
 const channels = { macos: 'latest-mac.yml', windows: 'latest.yml', linux: 'latest-linux.yml' };
