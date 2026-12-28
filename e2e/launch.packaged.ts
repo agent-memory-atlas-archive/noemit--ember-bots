@@ -1,9 +1,71 @@
 import type {} from '../src/types';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { createServer, type Server } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { isolatedNativeEnvironment } from './fixtures/nativeEnvironment';
+
+const startOfflineModelServer = async (): Promise<{ port: number; close: () => Promise<void> }> => {
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      if (req.url?.endsWith('/models')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'packaging-fixture', object: 'model' }] }));
+        return;
+      }
+      let stream = true;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { stream?: boolean };
+        if (typeof body.stream === 'boolean') stream = body.stream;
+      } catch {
+        // default to SSE stream
+      }
+      if (stream) {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'cmpl-fixture',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'packaging-fixture',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: null }],
+          })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'cmpl-fixture',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'packaging-fixture',
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          })}\n\n`
+        );
+        res.end('data: [DONE]\n\n');
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: 'cmpl-fixture',
+            object: 'chat.completion',
+            created: 1,
+            model: 'packaging-fixture',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          })
+        );
+      }
+    });
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  return {
+    port,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+  };
+};
 
 // Runs the app produced by electron-builder, including its own bundled Kiln.
 // Never substitutes a checkout binary: a wrong resource filename must fail this check.
@@ -17,6 +79,7 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
   const workspaceRoot = join(profile, 'workspace');
   await mkdir(join(workspaceRoot, 'Existing project'), { recursive: true });
   const workspace = await realpath(workspaceRoot);
+  const mockModelServer = await startOfflineModelServer();
   const env = { ...isolatedNativeEnvironment(profile), EMBER_DATA_DIR: profile, OPENCHAMBER_DATA_DIR: join(profile, 'openchamber') };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.EMBER_BUNDLED_HARNESS;
@@ -56,9 +119,13 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     const wizard = window.getByTestId('onboarding');
     const next = wizard.getByTestId('onboarding-next');
     await next.click();
-    await expect(wizard.getByRole('radio', { name: /Set Ember Bots up on this computer/ })).toBeChecked();
-    await expect(wizard.getByRole('radio', { name: /Connect this app to Ember Bots or a Kiln/ })).toBeVisible();
+    await expect(wizard.getByRole('radio', { name: /Work in a container on this computer\./ })).toBeChecked();
+    const localRadio = wizard.getByRole('radio', { name: /Work directly on this computer\./ });
+    await expect(localRadio).toBeVisible();
+    await expect(wizard.getByRole('radio', { name: /Connect to Ember Bots on another computer\./ })).toBeVisible();
+    await localRadio.check();
     await next.click();
+    const modelStep = wizard.getByRole('button', { name: /Choose a default model/ });
     const folders = wizard.getByRole('button', { name: /Pick a workspace/ });
     await expect(folders).toBeDisabled();
     await expect(next).toBeDisabled();
@@ -74,18 +141,22 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
       expect(cancelled.data.status).toBe('failed');
     }
 
+    const moreProviders = wizard.getByRole('button', { name: /^(More|Add other providers)$/ });
+    if (await moreProviders.isVisible()) await moreProviders.click();
     await wizard.getByRole('button', { name: 'Add custom provider' }).click();
     const editor = wizard.getByRole('form', { name: 'Custom provider editor' });
     await editor.getByLabel('Display name').fill('Offline fixture');
-    await editor.getByLabel('Base URL', { exact: true }).fill('http://127.0.0.1:1/v1');
+    await editor.getByLabel('Base URL', { exact: true }).fill(`http://127.0.0.1:${mockModelServer.port}/v1`);
     await editor.getByLabel('Model IDs').fill('packaging-fixture');
     await editor.getByRole('button', { name: 'Save custom provider' }).click();
+    await expect(next).toBeEnabled({ timeout: 15000 });
+    await next.click();
     const model = wizard.getByLabel('Default model for');
     await expect(model).toContainText('Choose a default model');
     await expect(folders).toBeDisabled();
     await model.click();
     const modelDialog = window.getByRole('dialog', { name: 'Choose a model' });
-    await modelDialog.getByRole('textbox', { name: /search|find/i }).fill('packaging-fixture');
+    await modelDialog.getByLabel('Search models').fill('packaging-fixture');
     await modelDialog.locator('[data-model-key]').filter({ hasText: 'packaging-fixture' }).first().click();
     await modelDialog.getByRole('button', { name: 'Use as default', exact: true }).click();
     await next.click();
@@ -138,7 +209,12 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     // ---- The choice survives a relaunch ------------------------------------------------------
     await window.evaluate(() => window.ember.setSettings({ theme: 'graphite' }));
     await window.reload();
-    await providers.click();
+    await next.click();
+    await wizard.getByRole('radio', { name: /Work directly on this computer\./ }).check();
+    await next.click();
+    await wizard.getByRole('button', { name: 'Test Offline fixture' }).click();
+    await expect(next).toBeEnabled({ timeout: 15000 });
+    await modelStep.click();
     await expect(wizard.getByRole('button', { name: 'Change model' })).toBeVisible();
     await folders.click();
     await expect(window.getByRole('button', { name: 'Choose workspace', exact: true })).toContainText(basename(created));
@@ -152,6 +228,7 @@ test('the packaged app starts its bundled Kiln in a fresh profile', async () => 
     await expect(window.getByRole('button', { name: 'New bot project' })).toContainText(basename(created));
   } finally {
     await app.close();
+    await mockModelServer.close();
     if (pid) await expect.poll(() => { try { process.kill(pid!, 0); return true; } catch { return false; } }).toBe(false);
     await rm(profile, { recursive: true, force: true });
   }
