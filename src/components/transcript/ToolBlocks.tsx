@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Ban, Check, ChevronDown, CircleAlert, FileCode2, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -148,16 +149,32 @@ export const ToolImages = ({
   );
 };
 
-const LiveOutputTail = ({ output }: { output?: string }) => {
+const PANEL_TRANSITION = { duration: 0.15, ease: [0.22, 1, 0.36, 1] } as const;
+
+const LiveOutputTail = ({ output, visible }: { output?: string; visible: boolean }) => {
+  const reducedMotion = useReducedMotion();
   const lines = liveOutputTail(output ?? '');
-  if (lines.length === 0) return null;
+  const show = visible && lines.length > 0;
   return (
-    <pre
-      data-live-tail=""
-      className="ml-6 mt-0.5 max-h-16 overflow-hidden rounded-md bg-muted/40 px-2 py-1 font-mono text-[10.5px] leading-snug break-all whitespace-pre-wrap text-muted-foreground"
-    >
-      {lines.join('\n')}
-    </pre>
+    <AnimatePresence initial={false}>
+      {show ? (
+        <motion.div
+          key="live-tail"
+          initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+          exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+          transition={PANEL_TRANSITION}
+          className="overflow-hidden"
+        >
+          <pre
+            data-live-tail=""
+            className="ml-6 mt-0.5 max-h-16 overflow-hidden rounded-md bg-muted/40 px-2 py-1 font-mono text-[10.5px] leading-snug break-all whitespace-pre-wrap text-muted-foreground"
+          >
+            {lines.join('\n')}
+          </pre>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 };
 
@@ -173,6 +190,7 @@ export const ToolRow = ({
   onOpen?: (image: ViewerImage) => void;
 }) => {
   const [open, setOpen] = useExpansion(`tool:${call.id}`, defaultOpen);
+  const reducedMotion = useReducedMotion();
   const docs = useDocumentExploration();
   const nested = nestedCalls(call);
   const script = call.tool === 'codemode' && typeof call.input?.code === 'string' ? call.input.code : null;
@@ -204,7 +222,7 @@ export const ToolRow = ({
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
           className={cn(
-            'flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground',
+            'flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground transition-colors duration-150',
             hasDetail && 'flex-1 hover:bg-muted/60 hover:text-foreground',
             call.status === 'error' && 'text-destructive'
           )}
@@ -245,31 +263,42 @@ export const ToolRow = ({
 
       <ToolImages calls={[call]} className="ml-6 mt-1" onOpen={onOpen} />
 
-      {!open && call.status === 'running' ? <LiveOutputTail output={call.output} /> : null}
+      <LiveOutputTail output={call.output} visible={!open && call.status === 'running'} />
 
-      {open ? (
-        <div className="ml-6 mt-1 flex flex-col gap-1.5 text-[11px]">
-          {script ? <ScriptView code={script} /> : null}
-          {call.input && !call.diff && script === null ? (
-            <pre className={panelClass}>{describeInput(call.input)}</pre>
-          ) : null}
-          {nested.length > 0 ? <NestedCallsSection calls={nested} /> : null}
-          {call.diff ? <DiffView diff={call.diff} storageKey={`diff:${call.id}`} /> : null}
-          {call.error ? <pre className={cn(panelClass, 'text-destructive')}>{call.error}</pre> : null}
-          {call.truncated ? (
-            <div className="px-1 text-[10.5px] text-muted-foreground/70">
-              Earlier output was dropped — this is the tail the host kept.
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            key="tool-detail"
+            initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+            transition={PANEL_TRANSITION}
+            className="overflow-hidden"
+          >
+            <div className="ml-6 mt-1 flex flex-col gap-1.5 text-[11px]">
+              {script ? <ScriptView code={script} /> : null}
+              {call.input && !call.diff && script === null ? (
+                <pre className={panelClass}>{describeInput(call.input)}</pre>
+              ) : null}
+              {nested.length > 0 ? <NestedCallsSection calls={nested} /> : null}
+              {call.diff ? <DiffView diff={call.diff} storageKey={`diff:${call.id}`} /> : null}
+              {call.error ? <pre className={cn(panelClass, 'text-destructive')}>{call.error}</pre> : null}
+              {call.truncated ? (
+                <div className="px-1 text-[10.5px] text-muted-foreground/70">
+                  Earlier output was dropped — this is the tail the host kept.
+                </div>
+              ) : null}
+              {call.output ? <pre className={panelClass}>{call.output}</pre> : null}
+              {call.fullOutputPath ? (
+                <div className="min-w-0 px-1 text-[10.5px] text-muted-foreground/70">
+                  Full output:{' '}
+                  <span className="break-all font-mono text-muted-foreground">{call.fullOutputPath}</span>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          {call.output ? <pre className={panelClass}>{call.output}</pre> : null}
-          {call.fullOutputPath ? (
-            <div className="min-w-0 px-1 text-[10.5px] text-muted-foreground/70">
-              Full output:{' '}
-              <span className="break-all font-mono text-muted-foreground">{call.fullOutputPath}</span>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 };
@@ -288,6 +317,7 @@ export const ToolGroupRow = ({
   onOpen?: (image: ViewerImage) => void;
 }) => {
   const [open, setOpen] = useExpansion(`group:${calls[0]?.id}`, defaultOpen);
+  const reducedMotion = useReducedMotion();
   if (calls.length === 1) return <ToolRow call={calls[0]} defaultOpen={defaultOpen} fillWidth={fillWidth} onOpen={onOpen} />;
   const status = calls.some((call) => call.status === 'error')
     ? 'error'
@@ -304,7 +334,7 @@ export const ToolGroupRow = ({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          'flex items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+          'flex items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground',
           status === 'error' && 'text-destructive'
         )}
       >
@@ -323,15 +353,25 @@ export const ToolGroupRow = ({
           <span className="flex-none font-normal italic">[step interrupted]</span>
         ) : null}
       </button>
-      {open ? (
-        <div className="ml-3 mt-1 flex flex-col gap-1 border-l pl-2">
-          {calls.map((call) => (
-            <ToolRow key={call.id} call={call} defaultOpen={defaultOpen} fillWidth={fillWidth} onOpen={onOpen} />
-          ))}
-        </div>
-      ) : (
-        <ToolImages calls={calls} className="ml-6 mt-1" onOpen={onOpen} />
-      )}
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            key="group-detail"
+            initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+            transition={PANEL_TRANSITION}
+            className="overflow-hidden"
+          >
+            <div className="ml-3 mt-1 flex flex-col gap-1 border-l pl-2">
+              {calls.map((call) => (
+                <ToolRow key={call.id} call={call} defaultOpen={defaultOpen} fillWidth={fillWidth} onOpen={onOpen} />
+              ))}
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+      {!open ? <ToolImages calls={calls} className="ml-6 mt-1" onOpen={onOpen} /> : null}
     </div>
   );
 };
@@ -351,6 +391,7 @@ export const ToolRollup = ({
 }) => {
   const count = countToolCalls(blocks);
   const [open, setOpen] = useExpansion(`rollup:${messageId}`, false);
+  const reducedMotion = useReducedMotion();
   const label = foldedToolsLabel(count, { live: streaming });
   if (count === 0) return null;
   const status = blocks.some((block) => block.calls.some((call) => call.status === 'error'))
@@ -367,7 +408,7 @@ export const ToolRollup = ({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          'flex items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+          'flex items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground',
           status === 'error' && 'text-destructive'
         )}
       >
@@ -383,20 +424,31 @@ export const ToolRollup = ({
         )}
         <span>{label}</span>
       </button>
-      {open ? (
-        <div className="ml-3 mt-1 flex flex-col gap-1 border-l pl-2">
-          {blocks.map((block) => (
-            <ToolGroupRow
-              key={block.id}
-              tool={block.tool}
-              calls={block.calls}
-              fillWidth
-              defaultOpen={expandToolCalls}
-              onOpen={onOpen}
-            />
-          ))}
-        </div>
-      ) : null}
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            key="rollup-detail"
+            initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+            transition={PANEL_TRANSITION}
+            className="overflow-hidden"
+          >
+            <div className="ml-3 mt-1 flex flex-col gap-1 border-l pl-2">
+              {blocks.map((block) => (
+                <ToolGroupRow
+                  key={block.id}
+                  tool={block.tool}
+                  calls={block.calls}
+                  fillWidth
+                  defaultOpen={expandToolCalls}
+                  onOpen={onOpen}
+                />
+              ))}
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 };

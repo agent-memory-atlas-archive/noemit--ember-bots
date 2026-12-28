@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { MailOpen, Reply } from 'lucide-react';
 import {
   ContextMenu,
@@ -28,6 +28,8 @@ import { MessageFooter, QuoteBacklinks, SideQuestionCard } from './MessageMetada
 import { FileBlock, MessageError, ReasoningRow } from './MessageParts';
 import { ToolGroupRow, ToolImages, ToolRollup } from './ToolBlocks';
 
+const STREAM_BLOCK_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] } as const;
+
 const renderBlock = (
   message: ChatMessage,
   block: Block,
@@ -40,9 +42,12 @@ const renderBlock = (
   unreadBadge?: React.ReactNode,
   quoteLinks: readonly MessageQuoteLink[] = EMPTY_QUOTE_LINKS,
   onNavigateQuote?: (link: QuoteLink, direction: 'source' | 'destination') => void,
-  quoteFocus?: QuoteAnchor | null
+  quoteFocus?: QuoteAnchor | null,
+  reducedMotion = false
 ) => {
   const mine = message.role === 'user';
+  const enterMotion = streaming && !reducedMotion ? { opacity: 0, y: 4 } : false;
+  const blockTransition = streaming && !reducedMotion ? STREAM_BLOCK_TRANSITION : spring;
   if (block.type === 'text') {
     const crewReport = mine ? parseCrewReport(block.text) : null;
     if (crewReport) {
@@ -66,9 +71,9 @@ const renderBlock = (
       <motion.div
         key={block.id}
         layout={false}
-        initial={false}
+        initial={enterMotion}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={spring}
+        transition={blockTransition}
         className={cn(
           'conversation-prose relative',
           mine
@@ -100,9 +105,9 @@ const renderBlock = (
     <motion.div
       key={block.id}
       layout={false}
-      initial={false}
+      initial={enterMotion}
       animate={{ opacity: 1, y: 0 }}
-      transition={spring}
+      transition={blockTransition}
       className="flex flex-col"
     >
       {block.type === 'tools' ? (
@@ -202,6 +207,7 @@ export const MessageRow = React.memo(function MessageRow({
   onReasoningToggle,
   registerNode,
 }: MessageRowProps) {
+  const reducedMotion = Boolean(useReducedMotion());
   const blocks = React.useMemo(
     () => visibleBlocks(message, hideToolCalls, reasoningDisplay, showQuestions),
     [message, hideToolCalls, reasoningDisplay, showQuestions]
@@ -370,18 +376,26 @@ export const MessageRow = React.memo(function MessageRow({
             index === textBlockIndex ? unreadBadge : undefined,
             quoteLinks,
             onNavigateQuote,
-            quoteFocus
+            quoteFocus,
+            reducedMotion
           );
         })}
         {folded.length > 0 ? (
-          <ToolRollup
+          <motion.div
             key={toolRollupIdentity(message)}
-            messageId={toolRollupIdentity(message)}
-            blocks={folded}
-            expandToolCalls={expandToolCalls}
-            onOpen={viewer ? openImage : undefined}
-            streaming={rollupStreaming}
-          />
+            layout={false}
+            initial={rollupStreaming && !reducedMotion ? { opacity: 0, y: 4 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={STREAM_BLOCK_TRANSITION}
+          >
+            <ToolRollup
+              messageId={toolRollupIdentity(message)}
+              blocks={folded}
+              expandToolCalls={expandToolCalls}
+              onOpen={viewer ? openImage : undefined}
+              streaming={rollupStreaming}
+            />
+          </motion.div>
         ) : null}
         {message.error ? <MessageError error={message.error} /> : null}
         <DeliveryRow

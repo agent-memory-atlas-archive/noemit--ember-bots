@@ -13,6 +13,7 @@ import CopyButton from './CopyButton';
 import { rehypeQuotePositions } from '../lib/quoteMarkdown';
 import { registerQuoteMarkdown, unregisterQuoteMarkdown } from '../lib/quoteDom';
 import { codeSource, safeMarkdownUrlTransform } from '../lib/markdownHelpers';
+import { useSmoothStreamText } from '../hooks/useSmoothStreamText';
 import {
   hasActiveTextSelection,
   isExternalWebHref,
@@ -307,6 +308,7 @@ type Props = {
 
 /** Assistant prose. GitHub-flavoured markdown, raw HTML is never rendered. */
 function Markdown({ text, className, streaming = false }: Props) {
+  const displayText = useSmoothStreamText(text, streaming);
   const viewer = useImageViewer();
   const openThread = React.useContext(ThreadLinkContext);
   const docs = useDocumentExploration();
@@ -352,7 +354,7 @@ function Markdown({ text, className, streaming = false }: Props) {
         urlTransform={safeMarkdownUrlTransform}
         components={components}
       >
-        {text}
+        {displayText}
       </ReactMarkdown>
     </div>
   );

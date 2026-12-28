@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Brain, ChevronDown, CircleAlert, FileText } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { useSmoothStreamText } from '@/hooks/useSmoothStreamText';
 import { useStableCallback } from '@/lib/useStableCallback';
 import { cn } from '@/lib/utils';
 import { isRenderableImage } from '../../lib/gallery';
@@ -25,6 +27,8 @@ export const ReasoningRow = ({
 }) => {
   const [open, updateOpen] = useExpansion(storageKey, defaultOpen);
   const setOpen = useStableCallback(updateOpen);
+  const reducedMotion = useReducedMotion();
+  const displayText = useSmoothStreamText(text, streaming);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const previousDefault = React.useRef(defaultOpen);
   React.useEffect(() => {
@@ -41,37 +45,48 @@ export const ReasoningRow = ({
           if (next) onToggle?.(rootRef.current);
         }}
         aria-expanded={open}
-        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         {open ? <ChevronDown aria-hidden="true" className="size-3.5 flex-none" /> : null}
         <Brain className={cn('size-3 flex-none', streaming && 'animate-pulse text-highlight')} />
         <span className="flex-none">{streaming ? 'Thinking…' : 'Thinking'}</span>
         {streaming && !open ? (
           <span className="min-w-0 flex-1 truncate text-left text-[11px] text-muted-foreground/70">
-            {reasoningTail(text)}
+            {reasoningTail(displayText)}
           </span>
         ) : null}
       </button>
-      {open ? (
-        <div
-          data-quote-part-id={partId}
-          className="ml-6 mt-1 rounded-md bg-background/50 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
-        >
-          <React.Suspense fallback={<MarkdownFallback text={text} />}>
-            {streaming ? (
-              <span className="whitespace-pre-wrap break-words">{text}</span>
-            ) : (
-              <Markdown text={text} />
-            )}
-          </React.Suspense>
-          {streaming ? (
-            <span
-              aria-hidden="true"
-              className="ml-0.5 inline-block h-3 w-[2px] animate-pulse bg-highlight align-middle"
-            />
-          ) : null}
-        </div>
-      ) : null}
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            key="reasoning-body"
+            initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div
+              data-quote-part-id={partId}
+              className="ml-6 mt-1 rounded-md bg-background/50 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
+            >
+              <React.Suspense fallback={<MarkdownFallback text={displayText} />}>
+                {streaming ? (
+                  <span className="whitespace-pre-wrap break-words">{displayText}</span>
+                ) : (
+                  <Markdown text={text} />
+                )}
+              </React.Suspense>
+              {streaming ? (
+                <span
+                  aria-hidden="true"
+                  className="ml-0.5 inline-block h-3 w-[2px] animate-pulse bg-highlight align-middle"
+                />
+              ) : null}
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   );
 };
