@@ -701,7 +701,7 @@ export default function OnboardingWizard({
                   {step.id === 'connection' && isContainer
                     ? containerEndpoint
                       ? `Waiting for ${containerEndpoint.label} to finish starting…`
-                      : 'Create a container to continue.'
+                      : <>Select <em>Start</em> to create your container before moving on to the next step.</>
                     : step.id === 'hosts'
                       ? 'Enter a name for both computers to continue.'
                     : !target
