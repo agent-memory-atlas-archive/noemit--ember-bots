@@ -369,6 +369,9 @@ export default function ContainerEndpointSetup({
           <div className="flex w-full flex-col items-start gap-4">
             <div className="w-full space-y-2 text-xs">
               <span className="text-sm font-medium text-foreground">Workspace</span>
+              <p className="text-xs text-muted-foreground">
+                If you already have folders with projects, pick the parent folder where they all are and you’ll be able to work on them immediately.
+              </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Workspace">
                 <button
                   type="button"
@@ -718,6 +721,9 @@ export default function ContainerEndpointSetup({
 
             <div className="space-y-1.5">
               <span className="font-medium text-foreground">Workspace</span>
+              <p className="text-[11px] text-muted-foreground">
+                If you already have folders with projects, pick the parent folder where they all are and you’ll be able to work on them immediately.
+              </p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Workspace">
                 <button
                   type="button"

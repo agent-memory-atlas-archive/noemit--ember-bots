@@ -269,6 +269,7 @@ describe('Container endpoint UI', () => {
         />
       )
     );
+    expect(simpleHtml).toContain('If you already have folders with projects, pick the parent folder where they all are and you’ll be able to work on them immediately.');
     expect(simpleHtml).toContain('Empty workspace');
     expect(simpleHtml).toContain('Special Folder');
     expect(simpleHtml).toContain('Start');
