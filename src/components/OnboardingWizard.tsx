@@ -469,7 +469,7 @@ export default function OnboardingWizard({
                         setSandboxName(endpoint.label);
                         setLocalName(localEndpoint?.label ?? localInstance?.label ?? 'This computer');
                         const existingDefaults = instanceDefaults[endpoint.id];
-                        const needsBypass = !endpoint.container?.workspaceHostPath && existingDefaults?.bypass !== true;
+                        const needsBypass = existingDefaults?.bypass !== true;
                         const needsWorkspace = !existingDefaults?.workspaceDirectory;
                         if (needsBypass || needsWorkspace) {
                           void onChange({

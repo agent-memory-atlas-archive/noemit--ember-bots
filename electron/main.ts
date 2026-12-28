@@ -1740,19 +1740,17 @@ ipcMain.handle('ember:containers:create', async (event, raw: unknown) => {
       ...stored.filter((entry) => entry.id !== result.endpoint.id),
       result.endpoint,
     ]);
-    // Enable YOLO mode by default for isolated sandbox containers (no host folder mounted).
-    if (!result.endpoint.container?.workspaceHostPath) {
-      const currentDefaults = readEmberSettings().instanceDefaults;
-      await applySettingsPatch({
-        instanceDefaults: {
-          ...currentDefaults,
-          [result.endpoint.id]: {
-            ...currentDefaults[result.endpoint.id],
-            bypass: true,
-          },
+    // Enable YOLO mode by default for sandboxed containers.
+    const currentDefaults = readEmberSettings().instanceDefaults;
+    await applySettingsPatch({
+      instanceDefaults: {
+        ...currentDefaults,
+        [result.endpoint.id]: {
+          ...currentDefaults[result.endpoint.id],
+          bypass: true,
         },
-      });
-    }
+      },
+    });
   } catch (error) {
     await containerManager.remove(result.endpoint, 'delete-all').catch(() => {});
     throw error;

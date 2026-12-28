@@ -2993,17 +2993,13 @@ export const bridge: EmberBridge = {
     settings = {
       ...settings,
       piEndpoints: [...settings.piEndpoints.filter((entry) => entry.id !== endpoint.id), endpoint],
-      ...(!workspaceHostPath
-        ? {
-            instanceDefaults: {
-              ...settings.instanceDefaults,
-              [endpoint.id]: {
-                ...settings.instanceDefaults[endpoint.id],
-                bypass: true,
-              },
-            },
-          }
-        : {}),
+      instanceDefaults: {
+        ...settings.instanceDefaults,
+        [endpoint.id]: {
+          ...settings.instanceDefaults[endpoint.id],
+          bypass: true,
+        },
+      },
     };
     mockContainerStatuses.set(endpoint.id, 'ready');
     emitMockInstancesUpdated();

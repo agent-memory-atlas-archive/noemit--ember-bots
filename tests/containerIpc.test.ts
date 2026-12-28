@@ -212,6 +212,8 @@ describe('mockPi container bridge parity', () => {
       const settingsAfterCreate = await bridge.getSettings();
       expect(settingsAfterCreate.piEndpoints.some((e) => e.id === first.endpoint.id)).toBe(true);
       expect(settingsAfterCreate.piEndpoints.some((e) => e.id === second.endpoint.id)).toBe(true);
+      expect(settingsAfterCreate.instanceDefaults?.[first.endpoint.id]?.bypass).toBe(true);
+      expect(settingsAfterCreate.instanceDefaults?.[second.endpoint.id]?.bypass).toBe(true);
 
       const instancesAfterCreate = (await bridge.listInstances()) as Array<{ id: string; status: string }>;
       expect(instancesAfterCreate.find((i) => i.id === first.endpoint.id)?.status).toBe('ready');
