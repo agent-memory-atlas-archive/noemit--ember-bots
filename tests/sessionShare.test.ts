@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { WebSocket as UndiciWebSocket } from 'undici';
 import {
   decryptBytes,
   decryptJson,
@@ -413,5 +414,144 @@ describe('SessionShareManager end-to-end E2EE flow over local relay', () => {
     expect(tail).toHaveLength(150);
     expect(tail[0]?.id).toBe(TOTAL - 149);
     expect(tail[149]?.id).toBe(TOTAL);
+  });
+});
+
+
+type RawHost = { close: () => void };
+
+/** Raw host attachment answering every relayed guest request with an empty 200. */
+const connectRawHost = async (port: number, shareId: string): Promise<RawHost> => {
+  const ws = new UndiciWebSocket(`ws://127.0.0.1:${port}/host/${shareId}`, {
+    headers: { authorization: `Bearer ${'h'.repeat(40)}` },
+  }) as unknown as {
+    onopen: (() => void) | null;
+    onerror: ((e: unknown) => void) | null;
+    onmessage: ((e: { data: unknown }) => void) | null;
+    send: (data: string) => void;
+    close: () => void;
+  };
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = (e) => reject(e instanceof Error ? e : new Error('host socket failed'));
+  });
+  ws.onmessage = (event) => {
+    if (typeof event.data !== 'string') return;
+    let frame: { type?: string; reqId?: string };
+    try {
+      frame = JSON.parse(event.data) as { type?: string; reqId?: string };
+    } catch {
+      return;
+    }
+    if (frame.type === 'req' && frame.reqId) {
+      ws.send(JSON.stringify({ type: 'res_head', reqId: frame.reqId, status: 200, contentType: 'application/json' }));
+      ws.send(JSON.stringify({ type: 'res_end', reqId: frame.reqId }));
+    }
+  };
+  return { close: () => ws.close() };
+};
+
+describe('share relay hardening', () => {
+  let relay: LocalShareRelay | null = null;
+  const hosts: RawHost[] = [];
+
+  afterEach(() => {
+    for (const host of hosts.splice(0)) host.close();
+    if (relay) {
+      relay.stop();
+      relay = null;
+    }
+  });
+
+  const shareId = () => `abuse${crypto.randomUUID().replace(/-/g, '')}`.slice(0, 24);
+
+  test('refuses oversized guest bodies, including streamed ones that hide their length', async () => {
+    relay = startLocalShareRelay();
+    const id = shareId();
+    hosts.push(await connectRawHost(relay.port, id));
+    const api = `${relay.url}/s/${id}/api/messages`;
+
+    // An honest Content-Length over the cap is refused before the body is read.
+    const big = await fetch(api, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(200 * 1024),
+    });
+    expect(big.status).toBe(413);
+
+    // A streamed body with no Content-Length is counted while it arrives and still refused.
+    const chunks = 40;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        for (let i = 0; i < chunks; i += 1) controller.enqueue(new Uint8Array(4 * 1024));
+        controller.close();
+      },
+    });
+    const streamed = await fetch(api, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: stream,
+      // @ts-expect-error undici streaming upload requirement
+      duplex: 'half',
+    });
+    expect(streamed.status).toBe(413);
+
+    // A small body still reaches the host and answers normally.
+    const fine = await fetch(api, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(fine.status).toBe(200);
+  });
+
+  test('rate limits guest requests per source network without affecting others', async () => {
+    relay = startLocalShareRelay();
+    const id = shareId();
+    hosts.push(await connectRawHost(relay.port, id));
+    const api = `${relay.url}/s/${id}/api/messages`;
+    const post = (ip: string) =>
+      fetch(api, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
+        body: '{}',
+      });
+
+    // One abusive source firing well past the bucket capacity starts seeing 429s.
+    const statuses: number[] = [];
+    for (let batch = 0; batch < 7; batch += 1) {
+      const responses = await Promise.all(Array.from({ length: 25 }, () => post('203.0.113.7')));
+      statuses.push(...responses.map((r) => r.status));
+    }
+    expect(statuses.filter((code) => code === 200).length).toBeGreaterThan(50);
+    expect(statuses.filter((code) => code === 429).length).toBeGreaterThan(10);
+
+    // Another network is unaffected.
+    const other = await post('198.51.100.9');
+    expect(other.status).toBe(200);
+  });
+
+  test('caps concurrent viewer streams per source network', async () => {
+    relay = startLocalShareRelay();
+    const id = shareId();
+    hosts.push(await connectRawHost(relay.port, id));
+    const events = `${relay.url}/s/${id}/api/events`;
+    const open = (ip: string) => fetch(events, { headers: { 'cf-connecting-ip': ip } });
+
+    const held: Response[] = [];
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        const res = await open('203.0.113.7');
+        expect(res.status).toBe(200);
+        held.push(res);
+      }
+      const fifth = await open('203.0.113.7');
+      expect(fifth.status).toBe(429);
+      const otherNetwork = await open('198.51.100.9');
+      expect(otherNetwork.status).toBe(200);
+      held.push(otherNetwork);
+    } finally {
+      await Promise.all(held.map((res) => res.body?.cancel().catch(() => undefined)));
+    }
   });
 });

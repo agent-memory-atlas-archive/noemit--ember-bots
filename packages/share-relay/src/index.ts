@@ -4,8 +4,10 @@
  * Security & cost design:
  * - Zero persistent storage of prompts, transcripts, or keys (memory-only WS routing).
  * - Host-live lifecycle: rooms exist only while the host's outbound WebSocket stays alive.
- * - Hard quotas: 64 KiB guest request cap, 10 concurrent SSE streams/room, 200 MiB/room byte cap,
- *   30s per-request deadline, 24h absolute room lifetime, and strict CSRF/Origin/CSP headers.
+ * - Hard quotas: 64 KiB guest request cap enforced before buffering (Content-Length fast-path plus
+ *   a counted stream), 10 concurrent SSE streams/room with at most 4 per source IP, 200 MiB/room
+ *   byte cap, 30s per-request deadline, 24h absolute room lifetime, strict CSRF/Origin/CSP headers,
+ *   and a per-IP token bucket (120 burst, 4/s refill) on every guest request.
  * - Zero Cloudflare secrets in source: optional `RELAY_ACCESS_TOKEN` is read from Worker env secrets.
  */
 
@@ -82,6 +84,10 @@ type HostToRelayFrame =
 
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_GUEST_REQUEST_BYTES = 64 * 1024;
+const PER_IP_BUCKET_CAPACITY = 120;
+const PER_IP_REFILL_PER_SECOND = 4;
+const PER_IP_MAX_SSE = 4;
+const PER_IP_MAX_TRACKED = 8192;
 const MAX_CONCURRENT_SSE = 10;
 const MAX_ROOM_BYTES = 200 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -109,6 +115,72 @@ const jsonResponse = (status: number, body: unknown, extra: Record<string, strin
       ...extra,
     },
   });
+
+/**
+ * Read a request body with a hard byte cap. A truthful Content-Length is refused before a single
+ * byte is read, and the stream itself is counted, so a missing or lying header can never make the
+ * relay buffer more than the cap either.
+ */
+const readCappedBody = async (
+  request: Request,
+  maxBytes: number
+): Promise<{ kind: 'ok'; text: string } | { kind: 'too-large' } | { kind: 'unreadable' }> => {
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) return { kind: 'too-large' };
+  if (!request.body) return { kind: 'ok', text: '' };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        return { kind: 'too-large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  const buf = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    buf.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { kind: 'ok', text: new TextDecoder().decode(buf) };
+};
+
+type IpBucket = { tokens: number; updatedAt: number };
+
+/**
+ * In-memory per-IP token bucket inside one room. Rooms are short-lived (24h maximum), so the map
+ * stays small; the stalest third is swept if an attacker rotating addresses ever fills it.
+ */
+const allowIpRequest = (buckets: Map<string, IpBucket>, key: string, now: number): boolean => {
+  if (buckets.size >= PER_IP_MAX_TRACKED && !buckets.has(key)) {
+    const entries = [...buckets.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+    for (const [stale] of entries.slice(0, Math.ceil(entries.length / 3))) buckets.delete(stale);
+  }
+  const bucket = buckets.get(key) ?? { tokens: PER_IP_BUCKET_CAPACITY, updatedAt: now };
+  const elapsed = Math.max(0, (now - bucket.updatedAt) / 1000);
+  bucket.tokens = Math.min(PER_IP_BUCKET_CAPACITY, bucket.tokens + elapsed * PER_IP_REFILL_PER_SECOND);
+  bucket.updatedAt = now;
+  if (bucket.tokens < 1) {
+    buckets.set(key, bucket);
+    return false;
+  }
+  bucket.tokens -= 1;
+  buckets.set(key, bucket);
+  return true;
+};
 
 const sha256Hex = async (text: string): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
@@ -187,6 +259,7 @@ type PendingReq = {
 type ActiveSse = {
   controller: ReadableStreamDefaultController<Uint8Array>;
   closed: boolean;
+  ip: string;
 };
 
 export class ShareRoom {
@@ -198,6 +271,7 @@ export class ShareRoom {
   private totalBytes = 0;
   private readonly pending = new Map<string, PendingReq>();
   private readonly streams = new Map<string, ActiveSse>();
+  private readonly ipBuckets = new Map<string, IpBucket>();
 
   constructor(private readonly state: DurableObjectState) {}
 
@@ -244,11 +318,16 @@ export class ShareRoom {
     const cookie = parseGuestCookie(request.headers.get('cookie'), shareId, secure);
     const clientIp = request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
 
-    if (subpath === '/api/events' && request.method === 'GET') {
-      return this.handleGuestSse(cookie, clientIp);
+    const ipKey = clientIp ?? 'unknown';
+    if (!allowIpRequest(this.ipBuckets, ipKey, Date.now())) {
+      return jsonResponse(429, { error: 'Too many requests from this network. Wait a few seconds and try again.', code: 'rate-limited' }, { 'Retry-After': '5' });
     }
 
-    return this.handleGuestRpc(request, `${subpath}${url.search}`, cookie, clientIp);
+    if (subpath === '/api/events' && request.method === 'GET') {
+      return this.handleGuestSse(cookie, ipKey);
+    }
+
+    return this.handleGuestRpc(request, `${subpath}${url.search}`, cookie, ipKey);
   }
 
   async alarm(): Promise<void> {
@@ -326,10 +405,18 @@ export class ShareRoom {
     if (this.streams.size >= MAX_CONCURRENT_SSE) {
       return jsonResponse(429, { error: 'Too many active viewers on this shared session.' });
     }
+    const ipKey = clientIp ?? 'unknown';
+    let perIp = 0;
+    for (const active of this.streams.values()) {
+      if (!active.closed && active.ip === ipKey) perIp += 1;
+    }
+    if (perIp >= PER_IP_MAX_SSE) {
+      return jsonResponse(429, { error: 'Too many viewer streams from this network.', code: 'rate-limited' }, { 'Retry-After': '5' });
+    }
     const streamId = crypto.randomUUID();
     const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
-        this.streams.set(streamId, { controller, closed: false });
+        this.streams.set(streamId, { controller, closed: false, ip: ipKey });
         controller.enqueue(encoder.encode(':connected\n\n'));
         this.sendToHost({
           type: 'sse_open',
@@ -364,12 +451,15 @@ export class ShareRoom {
   ): Promise<Response> {
     let bodyText: string | undefined;
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      const buf = new Uint8Array(await request.arrayBuffer());
-      if (buf.byteLength > MAX_GUEST_REQUEST_BYTES) {
+      const body = await readCappedBody(request, MAX_GUEST_REQUEST_BYTES);
+      if (body.kind === 'too-large') {
         return jsonResponse(413, { error: 'Request body is too large.' });
       }
-      this.totalBytes += buf.byteLength;
-      bodyText = new TextDecoder().decode(buf);
+      if (body.kind === 'unreadable') {
+        return jsonResponse(400, { error: 'The request body could not be read. Try sending it again.' });
+      }
+      this.totalBytes += encoder.encode(body.text).byteLength;
+      bodyText = body.text;
     }
 
     const reqId = crypto.randomUUID();

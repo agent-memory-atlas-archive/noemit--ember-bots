@@ -10,6 +10,10 @@ import type { HostToRelayFrame, RelayToHostFrame } from '../../../electron/share
 
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_GUEST_REQUEST_BYTES = 64 * 1024;
+const PER_IP_BUCKET_CAPACITY = 120;
+const PER_IP_REFILL_PER_SECOND = 4;
+const PER_IP_MAX_SSE = 4;
+const PER_IP_MAX_TRACKED = 8192;
 const MAX_CONCURRENT_SSE = 10;
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -27,6 +31,68 @@ const jsonRes = (status: number, body: unknown, extra: Record<string, string> = 
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...extra },
   });
+
+/**
+ * Mirror of `readCappedBody` in `src/index.ts`: a truthful Content-Length is refused unread, and
+ * the stream itself is counted, so a missing or lying header can never exceed the cap either.
+ */
+const readCappedBody = async (
+  request: Request,
+  maxBytes: number
+): Promise<{ kind: 'ok'; text: string } | { kind: 'too-large' } | { kind: 'unreadable' }> => {
+  const declared = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) return { kind: 'too-large' };
+  if (!request.body) return { kind: 'ok', text: '' };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        return { kind: 'too-large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  const buf = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    buf.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { kind: 'ok', text: new TextDecoder().decode(buf) };
+};
+
+type IpBucket = { tokens: number; updatedAt: number };
+
+/** Mirror of the per-IP token bucket in `src/index.ts`; see the comment there. */
+const allowIpRequest = (buckets: Map<string, IpBucket>, key: string, now: number): boolean => {
+  if (buckets.size >= PER_IP_MAX_TRACKED && !buckets.has(key)) {
+    const entries = [...buckets.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+    for (const [stale] of entries.slice(0, Math.ceil(entries.length / 3))) buckets.delete(stale);
+  }
+  const bucket = buckets.get(key) ?? { tokens: PER_IP_BUCKET_CAPACITY, updatedAt: now };
+  const elapsed = Math.max(0, (now - bucket.updatedAt) / 1000);
+  bucket.tokens = Math.min(PER_IP_BUCKET_CAPACITY, bucket.tokens + elapsed * PER_IP_REFILL_PER_SECOND);
+  bucket.updatedAt = now;
+  if (bucket.tokens < 1) {
+    buckets.set(key, bucket);
+    return false;
+  }
+  bucket.tokens -= 1;
+  buckets.set(key, bucket);
+  return true;
+};
 
 const sha256Buf = (value: string): Buffer => createHash('sha256').update(value, 'utf8').digest();
 
@@ -68,7 +134,8 @@ type RoomState = {
   ended: boolean;
   endedReason: string;
   pending: Map<string, PendingReq>;
-  streams: Map<string, { controller: ReadableStreamDefaultController<Uint8Array>; closed: boolean }>;
+  streams: Map<string, { controller: ReadableStreamDefaultController<Uint8Array>; closed: boolean; ip: string }>;
+  ipBuckets: Map<string, IpBucket>;
 };
 
 export type LocalShareRelay = {
@@ -95,6 +162,7 @@ export const startLocalShareRelay = (options?: {
         endedReason: 'This shared session has ended.',
         pending: new Map(),
         streams: new Map(),
+        ipBuckets: new Map(),
       };
       rooms.set(shareId, room);
     }
@@ -312,14 +380,25 @@ export const startLocalShareRelay = (options?: {
         const cookie = parseGuestCookie(request.headers.get('cookie'), shareId, url.protocol === 'https:');
         const clientIp = request.headers.get('cf-connecting-ip') ?? '127.0.0.1';
 
+        if (!allowIpRequest(room.ipBuckets, clientIp, Date.now())) {
+          return jsonRes(429, { error: 'Too many requests from this network. Wait a few seconds and try again.', code: 'rate-limited' }, { 'Retry-After': '5' });
+        }
+
         if (subpath === '/api/events' && request.method === 'GET') {
           if (room.streams.size >= MAX_CONCURRENT_SSE) {
             return jsonRes(429, { error: 'Too many active viewers on this shared session.' });
           }
+          let perIp = 0;
+          for (const active of room.streams.values()) {
+            if (!active.closed && active.ip === clientIp) perIp += 1;
+          }
+          if (perIp >= PER_IP_MAX_SSE) {
+            return jsonRes(429, { error: 'Too many viewer streams from this network.', code: 'rate-limited' }, { 'Retry-After': '5' });
+          }
           const streamId = randomUUID();
           const stream = new ReadableStream<Uint8Array>({
             start: (controller) => {
-              room.streams.set(streamId, { controller, closed: false });
+              room.streams.set(streamId, { controller, closed: false, ip: clientIp });
               controller.enqueue(encoder.encode(':connected\n\n'));
               sendToHost(room, { type: 'sse_open', streamId, ...(cookie ? { cookie } : {}), clientIp });
             },
@@ -342,9 +421,10 @@ export const startLocalShareRelay = (options?: {
 
         let bodyText: string | undefined;
         if (request.method !== 'GET' && request.method !== 'HEAD') {
-          const buf = new Uint8Array(await request.arrayBuffer());
-          if (buf.byteLength > MAX_GUEST_REQUEST_BYTES) return jsonRes(413, { error: 'Request body is too large.' });
-          bodyText = new TextDecoder().decode(buf);
+          const body = await readCappedBody(request, MAX_GUEST_REQUEST_BYTES);
+          if (body.kind === 'too-large') return jsonRes(413, { error: 'Request body is too large.' });
+          if (body.kind === 'unreadable') return jsonRes(400, { error: 'The request body could not be read. Try sending it again.' });
+          bodyText = body.text;
         }
 
         const reqId = randomUUID();
