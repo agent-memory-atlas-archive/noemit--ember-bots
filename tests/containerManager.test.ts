@@ -317,6 +317,51 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     expect(runCmd?.args).toContain('linux/amd64');
   });
 
+  test('downloads the Kiln matching the app version, falling back to latest when the tag is unpublished', async () => {
+    const tmpHome = mkTmpDir();
+    const fakeX64 = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x77]);
+    const sha = createHash('sha256').update(fakeX64).digest('hex');
+
+    const runner: ContainerCommandRunner = async (file, args) => {
+      if (file === 'podman' && args[0] === '--version') return { code: 0, stdout: 'podman version 5.4.0\n', stderr: '' };
+      if (file === 'podman' && args[0] === 'info') return { code: 0, stdout: 'true\n', stderr: '' };
+      if (file === 'podman' && (args[0] === 'inspect' || (args[0] === 'image' && args[1] === 'inspect') || (args[0] === 'volume' && args[1] === 'inspect'))) {
+        return { code: 1, stdout: '', stderr: 'not found' };
+      }
+      if (file === 'podman') return { code: 0, stdout: '', stderr: '' };
+      return { code: 1, stdout: '', stderr: 'not found', errorCode: 'ENOENT' };
+    };
+
+    const fetchedUrls: string[] = [];
+    // The pinned v1.27.0 tag serves nothing (a release being prepared); latest serves the manifest.
+    const fetchImpl = (async (url: string) => {
+      fetchedUrls.push(String(url));
+      if (url.includes('/download/v1.27.0/')) return new Response('not found', { status: 404 });
+      if (url.endsWith('/SHA256SUMS-linux.txt')) return new Response(`${sha}  tinder-linux-x64\n`, { status: 200 });
+      if (url.endsWith('/tinder-linux-x64')) return new Response(fakeX64, { status: 200 });
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const manager = new ContainerManager({
+      emberHome: tmpHome,
+      appVersion: '1.27.0',
+      host: { platform: 'linux', arch: 'x64' },
+      runner,
+      fetchImpl,
+      allocatePort: async () => 46002,
+      probeHealth: async () => ({ ok: true, version: '1.27.0' }),
+    });
+
+    const created = await manager.create({ label: 'Pinned Box', preset: 'minimal' }, []);
+    expect(created.ok).toBe(true);
+
+    // The pinned tag was tried first; when it answered 404 the walk fell back to the latest release.
+    const manifestFetches = fetchedUrls.filter((url) => url.endsWith('/SHA256SUMS-linux.txt'));
+    expect(manifestFetches[0]).toContain('/download/v1.27.0/');
+    expect(manifestFetches[1]).toContain('/latest/download/');
+    expect(fetchedUrls.find((url) => url.endsWith('/tinder-linux-x64'))).toContain('/latest/download/');
+  });
+
   test('refuses SHA-256 mismatch, non-HTTPS releaseBaseUrl, oversized downloads, and non-directory workspace', async () => {
     const tmpHome = mkTmpDir();
     const regularFile = path.join(tmpHome, 'not-a-dir.txt');

@@ -139,6 +139,13 @@ const allocateLoopbackPort = (): Promise<number> =>
     });
   });
 
+/** The release tag matching this app's own version, when it is a plain published x.y.z version. */
+export const pinnedReleaseDownloadBase = (appVersion: string | undefined): string | null => {
+  const version = (appVersion ?? '').trim();
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  return `https://github.com/noemit/ember-bots/releases/download/v${version}`;
+};
+
 const validateReleaseBaseUrl = (rawBase: string): string => {
   let parsed: URL;
   try {
@@ -520,10 +527,21 @@ export class ContainerManager {
     }
 
     onProgress?.({ step: 'Fetching Kiln Linux release checksums…', kind: 'step' });
-    const base = validateReleaseBaseUrl(this.opts.releaseBaseUrl ?? DEFAULT_RELEASE_DOWNLOAD_BASE);
-    const sumsRes = await this.fetchImpl(`${base}/SHA256SUMS-linux.txt`, {
-      signal: AbortSignal.timeout(20_000),
-    });
+    // Containers should run the Kiln this Ember shipped with, not whatever release is newest:
+    // the desktop and the container's Kiln speak to each other, and a newer or older Kiln can
+    // answer in ways this Ember does not understand. The pinned tag only exists once the release
+    // is published, so a version without one (development, or a release being prepared) falls
+    // back to the latest release rather than failing the setup.
+    const pinned = pinnedReleaseDownloadBase(this.opts.appVersion);
+    let base = validateReleaseBaseUrl(this.opts.releaseBaseUrl ?? pinned ?? DEFAULT_RELEASE_DOWNLOAD_BASE);
+    const fetchSums = (sumsBase: string) =>
+      this.fetchImpl(`${sumsBase}/SHA256SUMS-linux.txt`, { signal: AbortSignal.timeout(20_000) });
+    let sumsRes = await fetchSums(base);
+    if (!sumsRes.ok && !this.opts.releaseBaseUrl && pinned) {
+      onProgress?.({ step: `No published v${this.opts.appVersion} Kiln release; using the latest release instead.`, kind: 'step' });
+      base = validateReleaseBaseUrl(DEFAULT_RELEASE_DOWNLOAD_BASE);
+      sumsRes = await fetchSums(base);
+    }
     if (!sumsRes.ok) {
       throw new Error(
         'Ember could not download Kiln’s release checksums from GitHub Releases. Check your internet connection and try again.'
