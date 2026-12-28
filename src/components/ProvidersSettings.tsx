@@ -1091,10 +1091,11 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
           <>
             <details className="border-t pt-4"><summary className="cursor-pointer py-2 text-sm font-medium">Local models · Ollama</summary>
             <OllamaSetup key={'ollama-' + endpointId} endpointId={endpointId} hostName={endpoints.find(endpoint => endpoint.id === endpointId)?.label ?? 'this Kiln'} onChange={async connected => {
-              await load(endpointId);
+              const reloaded = await load(endpointId);
               if (!mounted.current) return;
               if (onboarding && connected) {
-                setTestStates((prev) => ({ ...prev, [localDiscoveredKey]: { status: 'passed' } }));
+                const key = reloaded?.find((item) => item.id === 'ollama' || item.id === 'lmstudio')?.id ?? localDiscoveredKey;
+                setTestStates((prev) => ({ ...prev, [key]: { status: 'passed' } }));
               }
               notifyChanged(endpointId);
               if (connected) await confirmDefault(endpointId, 'Ollama');

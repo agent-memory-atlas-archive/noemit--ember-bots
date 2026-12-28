@@ -25,12 +25,14 @@ export class CrashBoundary extends React.Component<Props, State> {
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     const componentStack = info.componentStack ?? '';
     this.setState({ componentStack });
-    void window.ember?.logCrash?.({
-      source: 'renderer:react',
-      message: error.message || String(error),
-      stack: error.stack ?? '',
-      componentStack,
-    });
+    void window.ember
+      ?.logCrash?.({
+        source: 'renderer:react',
+        message: error.message || String(error),
+        stack: error.stack ?? '',
+        componentStack,
+      })
+      ?.catch(() => {});
   }
 
   private handleCopy = async () => {

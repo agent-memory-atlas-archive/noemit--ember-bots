@@ -1691,7 +1691,7 @@ export const piTestProvider = async (
     // Never treat a static /models/refresh catalog listing as a validated credential — report
     // honestly that this Kiln cannot run live credential tests yet.
     const routeUnsupported =
-      response.status === 404 ||
+      (response.status === 404 && !/provider not found/i.test(rawError)) ||
       (response.status === 400 && /expected a credential/i.test(rawError));
     if (routeUnsupported) {
       return {

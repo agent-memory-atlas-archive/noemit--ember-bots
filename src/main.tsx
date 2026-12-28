@@ -14,20 +14,24 @@ const LazyDocumentPopoutView = React.lazy(() =>
 const installCrashListeners = () => {
   window.addEventListener('error', (event) => {
     const err = event.error instanceof Error ? event.error : null;
-    void window.ember?.logCrash?.({
-      source: 'renderer:error',
-      message: err?.message || event.message || 'Uncaught renderer error',
-      stack: err?.stack ?? (event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : ''),
-    });
+    void window.ember
+      ?.logCrash?.({
+        source: 'renderer:error',
+        message: err?.message || event.message || 'Uncaught renderer error',
+        stack: err?.stack ?? (event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : ''),
+      })
+      ?.catch(() => {});
   });
   window.addEventListener('unhandledrejection', (event) => {
     const reason = event.reason;
     const err = reason instanceof Error ? reason : null;
-    void window.ember?.logCrash?.({
-      source: 'renderer:unhandledrejection',
-      message: err?.message || (typeof reason === 'string' ? reason : 'Unhandled promise rejection'),
-      stack: err?.stack ?? '',
-    });
+    void window.ember
+      ?.logCrash?.({
+        source: 'renderer:unhandledrejection',
+        message: err?.message || (typeof reason === 'string' ? reason : 'Unhandled promise rejection'),
+        stack: err?.stack ?? '',
+      })
+      ?.catch(() => {});
   });
 };
 

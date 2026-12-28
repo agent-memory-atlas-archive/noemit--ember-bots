@@ -239,4 +239,13 @@ test('piTestProvider reports unsupported instead of faking validation on older K
   expect(old404.ok).toBe(false);
   expect(old404.unsupported).toBe(true);
   expect(calls.some((call) => call.path === '/models/refresh')).toBe(false);
+
+  (globalThis as unknown as { window: unknown }).window = {
+    ember: {
+      piRequest: async () => ({ ok: false, status: 404, data: { error: 'provider not found' } }),
+    },
+  };
+  const missingProvider = await piTestProvider('pi:current', 'nonexistent');
+  expect(missingProvider.ok).toBe(false);
+  expect(missingProvider.unsupported).toBeUndefined();
 });

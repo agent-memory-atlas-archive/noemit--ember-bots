@@ -1153,7 +1153,24 @@ function ContainerConnection({
   instances: Instance[];
   onSelect: (endpoint: PiEndpoint | null, message: string) => void;
 }) {
+  const [startingError, setStartingError] = React.useState('');
+  const [starting, setStarting] = React.useState(false);
   const existingContainers = endpoints.filter((endpoint) => Boolean(endpoint.container));
+
+  const startSelectedContainer = async (endpoint: PiEndpoint) => {
+    if (!window.ember?.containerKilnAction) return;
+    setStarting(true);
+    setStartingError('');
+    try {
+      const res = await window.ember.containerKilnAction(endpoint.id, 'start');
+      if (!res.ok) setStartingError(res.message);
+    } catch {
+      setStartingError(`Ember couldn’t start ${endpoint.label}. Check your container runtime and try again.`);
+    } finally {
+      setStarting(false);
+    }
+  };
+
   if (selected) {
     const ready = Boolean(host && host.status === 'ready');
     return (
@@ -1166,7 +1183,7 @@ function ContainerConnection({
             ? notice || 'Your container is running. Select Next to choose an AI provider for your bots.'
             : `Waiting for ${selected.label} to finish starting…`}
         </p>
-        {ready && !selected.container?.workspaceHostPath ? (
+        {ready ? (
           <p className="text-sm leading-relaxed text-muted-foreground">
             <span className="inline-flex items-center rounded-md border border-warning/60 bg-warning/10 px-1.5 py-0.5 align-baseline text-xs text-warning">
               <YoloLabel />
@@ -1175,9 +1192,40 @@ function ContainerConnection({
           </p>
         ) : null}
         {!ready ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            <span>Connecting to container…</span>
+          <div className="flex flex-col items-start gap-3">
+            {startingError ? (
+              <p role="alert" className="text-sm text-destructive">{startingError}</p>
+            ) : (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                <span>Connecting to container…</span>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {startingError && window.ember?.containerKilnAction ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={starting}
+                  onClick={() => void startSelectedContainer(selected)}
+                >
+                  {starting ? 'Starting…' : `Start ${selected.label}`}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={starting}
+                onClick={() => {
+                  setStartingError('');
+                  onSelect(null, '');
+                }}
+              >
+                Choose another container
+              </Button>
+            </div>
           </div>
         ) : null}
       </div>
@@ -1204,7 +1252,11 @@ function ContainerConnection({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => onSelect(endpoint, `${endpoint.label} is selected.`)}
+                  onClick={() => {
+                    setStartingError('');
+                    onSelect(endpoint, `${endpoint.label} is selected.`);
+                    if (status !== 'ready') void startSelectedContainer(endpoint);
+                  }}
                 >
                   {endpoint.label}
                   {status === 'ready' ? ' (Running)' : ''}

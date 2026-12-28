@@ -1736,20 +1736,24 @@ ipcMain.handle('ember:containers:create', async (event, raw: unknown) => {
   });
   if (!result.ok) return result;
   try {
-    await mutatePiEndpoints((stored) => [
-      ...stored.filter((entry) => entry.id !== result.endpoint.id),
-      result.endpoint,
-    ]);
-    // Enable YOLO mode by default for sandboxed containers.
-    const currentDefaults = readEmberSettings().instanceDefaults;
-    await applySettingsPatch({
-      instanceDefaults: {
-        ...currentDefaults,
-        [result.endpoint.id]: {
-          ...currentDefaults[result.endpoint.id],
-          bypass: true,
+    // Atomically register the container endpoint and enable YOLO mode by default.
+    await settingsFiles.enqueueWrite(() => {
+      const root = readEmberSettingsFile();
+      const stored = parsePiEndpoints(unlockEndpointSecrets(root.piEndpoints, safeStorage));
+      const currentDefaults = parseInstanceDefaults(root.instanceDefaults);
+      return applySettingsPatch({
+        piEndpoints: [
+          ...stored.filter((entry) => entry.id !== result.endpoint.id),
+          result.endpoint,
+        ],
+        instanceDefaults: {
+          ...currentDefaults,
+          [result.endpoint.id]: {
+            ...currentDefaults[result.endpoint.id],
+            bypass: true,
+          },
         },
-      },
+      });
     });
   } catch (error) {
     await containerManager.remove(result.endpoint, 'delete-all').catch(() => {});
