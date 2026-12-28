@@ -293,4 +293,125 @@ describe('SessionShareManager end-to-end E2EE flow over local relay', () => {
     });
     expect(afterStopRes.status).toBe(410);
   });
+
+  test('guest transcript walks newest-first Kiln pages into one chronological list', async () => {
+    relay = startLocalShareRelay();
+    const listeners = new Set<ShareEventListener>();
+
+    // 250 entries, served newest-first in pages of at most 100, the way Kiln's entries route pages.
+    const TOTAL = 250;
+    const entryOf = (id: number) => ({
+      id,
+      kind: 'pi.assistant',
+      model: [{ role: 'assistant', content: [{ type: 'text', text: `entry ${id}` }], timestamp: id * 1000 }],
+    });
+    const pageFor = (oldestExclusive: number, limit: number) => {
+      const newest = Math.min(oldestExclusive - 1, TOTAL);
+      const count = Math.min(limit, newest);
+      const entries = Array.from({ length: count }, (_, index) => entryOf(newest - index));
+      const oldestServed = count > 0 ? newest - count + 1 : newest + 1;
+      return { entries, next: oldestServed > 1 ? { after: oldestServed - 1 } : null };
+    };
+
+    const piClient: SharePiClient = {
+      request: async (_endpointId, path, init) => {
+        if (path === '/conversations/42/share-policy' && init?.method === 'PUT') {
+          return { ok: true, status: 200, data: { ok: true } };
+        }
+        if (path === '/conversations/42') {
+          return { ok: true, status: 200, data: { id: 42, title: 'Long chat', busy: false } };
+        }
+        if (path === '/approvals') return { ok: true, status: 200, data: { approvals: [] } };
+        if (path === '/questions') return { ok: true, status: 200, data: { questions: [] } };
+        if (path.startsWith('/conversations/42/entries')) {
+          const query = new URLSearchParams(path.split('?')[1] ?? '');
+          const limit = Number(query.get('limit') ?? '100');
+          expect(limit).toBeLessThanOrEqual(100);
+          const cursorRaw = query.get('cursor');
+          // The cursor is the opaque `next` object handed back before; `after` is the oldest id
+          // already served, so the next page continues strictly older than it.
+          const after = cursorRaw ? (JSON.parse(cursorRaw) as { after: number }).after : TOTAL + 1;
+          const page = pageFor(after + 1, limit);
+          return { ok: true, status: 200, data: { ...page, docs: { 'pi.live': {} } } };
+        }
+        return { ok: false, status: 404, data: { error: 'Not found' } };
+      },
+      requestBinary: async () => ({ ok: false, status: 404, error: 'Missing image' }),
+    };
+
+    manager = new SessionShareManager({
+      piClient,
+      subscribeEvents: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      getRelayBaseUrl: () => relay!.url,
+    });
+
+    const created = await manager.create({ endpointId: 'pi:local', sessionId: '42', title: 'Long chat' });
+    await waitFor(() => manager!.list()[0]?.relayStatus === 'connected');
+
+    const { origin, shareId, roomKey } = parseShareUrl(created.url);
+    const joinKey = await deriveJoinKey(roomKey, shareId);
+    const guestNonce = generateNonce();
+    const joinEnv = await encryptJson({
+      key: joinKey,
+      shareId,
+      guestId: 'join',
+      dir: 'join-req',
+      seq: 0,
+      route: '/join',
+      value: { guestName: 'Sam', guestNonce },
+    });
+    const joinRes = await fetch(`${origin}/s/${shareId}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(joinEnv),
+    });
+    expect(joinRes.status).toBe(200);
+    const cookie = extractCookie(joinRes);
+    const joinData = await decryptJson<{ guestId: string; hostNonce: string }>({
+      key: joinKey,
+      shareId,
+      guestId: 'join',
+      expectedDir: 'join-res',
+      route: '/join',
+      envelope: (await joinRes.json()) as EncryptedEnvelope,
+    });
+    const sessionKey = await deriveGuestSessionKey({
+      roomKey,
+      shareId,
+      guestId: joinData.value.guestId,
+      guestNonce,
+      hostNonce: joinData.value.hostNonce,
+    });
+
+    const readEntries = async (limit: number) => {
+      const res = await fetch(`${origin}/s/${shareId}/api/messages?limit=${limit}`, {
+        headers: { Cookie: cookie },
+      });
+      expect(res.status).toBe(200);
+      const dec = await decryptJson<{ entries: Array<{ id: number }> }>({
+        key: sessionKey,
+        shareId,
+        guestId: joinData.value.guestId,
+        expectedDir: 'h2c',
+        route: '/api/messages',
+        envelope: (await res.json()) as EncryptedEnvelope,
+      });
+      return dec.value.entries;
+    };
+
+    // A limit past one Kiln page still resolves, oldest first, reaching back across three pages.
+    const full = await readEntries(1000);
+    expect(full).toHaveLength(TOTAL);
+    expect(full[0]?.id).toBe(1);
+    expect(full[TOTAL - 1]?.id).toBe(TOTAL);
+
+    // A smaller window keeps the newest entries, still chronological.
+    const tail = await readEntries(150);
+    expect(tail).toHaveLength(150);
+    expect(tail[0]?.id).toBe(TOTAL - 149);
+    expect(tail[149]?.id).toBe(TOTAL);
+  });
 });

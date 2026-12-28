@@ -855,42 +855,78 @@ export class SessionShareManager {
     guest: GuestSession,
     searchParams: URLSearchParams
   ): Promise<{ status: number; body: unknown }> {
-    const query = new URLSearchParams();
-    query.set('images', 'ref');
-    query.set('docs', '1');
+    // Kiln serves entries in pages of at most 100, newest first; a guest is promised the full
+    // conversation, so the host walks cursor pages backwards and returns one chronological list.
     const rawLimit = searchParams.get('limit');
-    if (rawLimit && /^\d+$/.test(rawLimit)) {
-      query.set('limit', String(Math.min(400, Math.max(1, Number(rawLimit)))));
-    } else {
-      query.set('limit', '200');
-    }
+    const wanted =
+      rawLimit && /^\d+$/.test(rawLimit) ? Math.min(1000, Math.max(1, Number(rawLimit))) : 200;
     const rawSince = searchParams.get('since');
-    if (rawSince && /^\d+$/.test(rawSince)) {
-      query.set('since', rawSince);
-    }
+    const since = rawSince && /^\d+$/.test(rawSince) ? rawSince : null;
 
-    const [entriesRes, sessionPayload] = await Promise.all([
-      this.opts.piClient.request(
+    const collected: unknown[] = [];
+    const seen = new Set<unknown>();
+    let docs: unknown = null;
+    let cursor: unknown;
+    let reachedStart = false;
+    let failedStatus = 0;
+
+    const sessionPromise = this.buildSessionPayload(share, guest);
+
+    // 25 pages at 100 entries is 2,500 — past the 1,000-entry cap, so the cap always ends the walk
+    // first; the page count only guards against a host repeating itself without making progress.
+    for (let page = 0; page < 25 && collected.length < wanted; page += 1) {
+      const query = new URLSearchParams();
+      query.set('images', 'ref');
+      query.set('limit', String(Math.min(100, wanted - collected.length)));
+      if (cursor === undefined) query.set('docs', '1');
+      else query.set('cursor', JSON.stringify(cursor));
+      if (since) query.set('since', since);
+
+      const entriesRes = await this.opts.piClient.request(
         share.endpointId,
         `/conversations/${share.sessionId}/entries?${query.toString()}`
-      ),
-      this.buildSessionPayload(share, guest),
-    ]);
+      );
+      if (!entriesRes.ok) {
+        failedStatus = entriesRes.status || 502;
+        break;
+      }
+      const raw = (entriesRes.data ?? {}) as Record<string, unknown>;
+      const entries = Array.isArray(raw.entries) ? raw.entries : [];
+      if (cursor === undefined) docs = raw.docs ?? null;
+      let added = 0;
+      for (const entry of entries) {
+        const id = (entry as { id?: unknown })?.id;
+        if (seen.has(id)) continue;
+        if (collected.length >= wanted) break;
+        seen.add(id);
+        collected.push(entry);
+        added += 1;
+      }
+      // A page that contributes nothing new means paging has stopped making progress.
+      if (entries.length > 0 && added === 0) break;
+      const next = raw.next;
+      if (next === undefined || next === null || entries.length === 0) {
+        reachedStart = true;
+        break;
+      }
+      cursor = next;
+    }
 
-    if (!entriesRes.ok) {
+    if (failedStatus && collected.length === 0) {
       return {
-        status: entriesRes.status || 502,
+        status: failedStatus || 502,
         body: { error: 'Ember could not load the conversation from the host right now. Retrying.' },
       };
     }
 
-    const raw = (entriesRes.data ?? {}) as Record<string, unknown>;
+    const sessionPayload = await sessionPromise;
     return {
       status: 200,
       body: {
-        entries: Array.isArray(raw.entries) ? raw.entries : [],
-        next: raw.next ?? null,
-        docs: raw.docs ?? null,
+        // Pages arrive newest-first; reversing once leaves a chronological transcript.
+        entries: [...collected].reverse(),
+        next: reachedStart ? null : cursor ?? null,
+        docs,
         session: sessionPayload,
       },
     };

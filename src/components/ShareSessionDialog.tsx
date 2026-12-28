@@ -113,7 +113,7 @@ const MODE_OPTIONS: Array<{ value: SharePolicyMode; label: string; detail: strin
   {
     value: 'keep-current',
     label: 'Keep current permissions',
-    detail: 'Uses this session’s existing permissions. Cross-agent messaging and scheduling stay off.',
+    detail: 'Uses this session’s existing permissions. Messaging other bots and scheduling stay off.',
   },
 ];
 
@@ -337,8 +337,9 @@ export function ShareSessionDialog({
             <span>{share ? 'Live shared session' : 'Share this session'}</span>
           </DialogTitle>
           <DialogDescription>
-            Guests open the link in any browser without Tailscale. Messages and screenshots are
-            end-to-end encrypted and stay live only while Ember is running on this computer.
+            Guests open the link in any browser without Tailscale. Guests see the full bot
+            conversation. Messages and screenshots are end-to-end encrypted and stay live only
+            while Ember is running on this computer.
           </DialogDescription>
         </DialogHeader>
 
