@@ -12,6 +12,7 @@ import { entryOrdinal } from '../lib/piMapping';
 import {
   isMessageRead,
   markAllRead,
+  markAllReadTarget,
   markRead,
   markTimestampRead,
   markUnreadFrom,
@@ -393,24 +394,25 @@ export function useAnnotationsAndNotes({
     [handleSettings, settingsRef]
   );
 
-  /** Right-click "Mark all as read": everything the host has, including out-of-order marks. */
+  /** "Mark all as read" (transcript banner or rail): everything finished up through the latest reply. */
   const handleMarkAllRead = React.useCallback(
     (session: Session) => {
       const key = sessionKey(session);
       const current = settingsRef.current.readMarks[key];
-      // Hearth reports the newest entry id; a wire without one falls back to the message the digest
-      // saw, then to the session's own update time for the timestamp rule.
-      const through =
-        session.lastEntryId ??
-        Math.max(
-          0,
-          ...visibleUnreadItems(unreadDigests.digests[key], current).map((item) => item.ordinal ?? 0)
-        );
-      const next = markAllRead(current, through, Date.now());
+      const heldMessages = messageCacheRef.current.get(key) ?? transcriptsRef.current[key]?.messages ?? [];
+      const eligibleMessages = heldMessages.filter((m) => isUnreadEligible(m));
+      const { through, readAt } = markAllReadTarget({
+        sessionLastEntryId: session.lastEntryId,
+        digestOrdinals: visibleUnreadItems(unreadDigests.digests[key], current).map((item) => item.ordinal),
+        transcriptOrdinals: eligibleMessages.map((m) => entryOrdinal(m.id)),
+        transcriptTimestamps: eligibleMessages.map((m) => m.completedAt ?? m.createdAt ?? 0),
+        now: Date.now(),
+      });
+      const next = markAllRead(current, through, readAt);
       if (next === current) return;
       void handleSettings({ readMarks: { ...settingsRef.current.readMarks, [key]: next } });
     },
-    [handleSettings, settingsRef, unreadDigests.digests]
+    [handleSettings, messageCacheRef, settingsRef, transcriptsRef, unreadDigests.digests]
   );
 
   return {

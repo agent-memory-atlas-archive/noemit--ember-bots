@@ -6,6 +6,7 @@ import {
   addComments,
   isMessageRead,
   markAllRead,
+  markAllReadTarget,
   markRead,
   markTimestampRead,
   markUnreadFrom,
@@ -86,6 +87,19 @@ describe('markAllRead', () => {
 
   test('never walks backwards', () => {
     expect(markAllRead({ through: 40 }, 12, 1).through).toBe(40);
+  });
+
+  test('markAllReadTarget covers the newest loaded transcript reply even when session.lastEntryId lags behind', () => {
+    const target = markAllReadTarget({
+      sessionLastEntryId: 10,
+      digestOrdinals: [10],
+      transcriptOrdinals: [8, 10, 14],
+      transcriptTimestamps: [1000, 1200, 1500],
+      now: 1400,
+    });
+    expect(target).toEqual({ through: 14, readAt: 1500 });
+    const mark = markAllRead({ through: 6 }, target.through, target.readAt);
+    expect(isMessageRead(mark, 14, 1500)).toBe(true);
   });
 });
 

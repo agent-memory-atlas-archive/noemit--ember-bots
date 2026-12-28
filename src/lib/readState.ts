@@ -153,6 +153,34 @@ export const markAllRead = (
   };
 };
 
+/**
+ * Compute the watermark `(through, readAt)` for "Mark all as read".
+ *
+ * `session.lastEntryId` comes from the session-list poll and can lag behind the open transcript
+ * right after a reply finishes. Taking the maximum across the session summary, unread digest, and
+ * loaded eligible transcript messages guarantees the latest visible reply is always covered.
+ */
+export const markAllReadTarget = (input: {
+  sessionLastEntryId?: number | null;
+  digestOrdinals?: readonly (number | null | undefined)[];
+  transcriptOrdinals?: readonly (number | null | undefined)[];
+  transcriptTimestamps?: readonly number[];
+  now: number;
+}): { through: number; readAt: number } => {
+  let through = input.sessionLastEntryId ?? 0;
+  for (const ordinal of input.digestOrdinals ?? []) {
+    if (typeof ordinal === 'number' && ordinal > through) through = ordinal;
+  }
+  for (const ordinal of input.transcriptOrdinals ?? []) {
+    if (typeof ordinal === 'number' && ordinal > through) through = ordinal;
+  }
+  let readAt = input.now;
+  for (const ts of input.transcriptTimestamps ?? []) {
+    if (ts > readAt) readAt = ts;
+  }
+  return { through, readAt };
+};
+
 /** Whether `ordinal` appears in an out-of-order read list. */
 const isListed = (ids: number[] | undefined, ordinal: number): boolean => {
   const list: number[] = ids === undefined ? [] : ids;
