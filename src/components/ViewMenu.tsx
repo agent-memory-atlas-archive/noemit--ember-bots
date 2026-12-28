@@ -131,7 +131,7 @@ function ViewMenu({
               >
                 {quiet ? <Bell /> : <BellOff />}
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span>{quiet ? 'Unmute session' : 'Mute session'}</span>
+                  <span>{quiet ? 'Notify me of unread messages' : 'Don’t notify about new messages'}</span>
                   <span className="text-[11px] text-muted-foreground">
                     {quiet
                       ? 'Muted. Unmute to show unread notification indicators again. Read marks stay unchanged; pending questions and approvals stay visible.'

@@ -126,7 +126,7 @@ export const SessionContextMenuContent = ({
           {onQuietChange ? (
             <ContextMenuItem onSelect={() => onQuietChange(session, !quiet)}>
               {quiet ? <Bell /> : <BellOff />}
-              {quiet ? 'Unmute session' : 'Mute session'}
+              {quiet ? 'Notify me of unread messages' : 'Don’t notify about new messages'}
             </ContextMenuItem>
           ) : null}
           <ContextMenuSeparator />
