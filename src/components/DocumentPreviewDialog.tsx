@@ -44,7 +44,6 @@ import {
   type LoadedConversationDocument,
 } from '@/lib/documentExploration';
 import {
-  buildHtmlScriptNoticePrompts,
   isSafeRasterDataImageUrl,
   MAX_MARKDOWN_RENDER_BYTES,
   sanitizeStaticHtml,
@@ -495,11 +494,6 @@ export function DocumentPreviewSurface({
     },
   }), [forcedSourceReason, hostLabel, onOpenRelativeDoc, scrollToFragment, showExternalImages]);
 
-  const prompts = React.useMemo(
-    () => buildHtmlScriptNoticePrompts(hostLabel, loadedDoc?.path ?? path),
-    [hostLabel, loadedDoc?.path, path]
-  );
-
   const displayedPath = loadedDoc?.path ?? path;
 
   return (
@@ -646,26 +640,6 @@ export function DocumentPreviewSurface({
             Static preview turns off scripts and external embeds, so interactive controls or app content may not appear.
             {htmlAnalysis.spaMountLikely ? ' This file appears to require JavaScript at runtime.' : ''}
           </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void handleCopy('serve', prompts.serveLocally)}
-            >
-              {copiedKey === 'serve' ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-              <span>{copiedKey === 'serve' ? 'Copied prompt' : 'Copy prompt to serve locally'}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void handleCopy('static', prompts.staticCopy)}
-            >
-              {copiedKey === 'static' ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-              <span>{copiedKey === 'static' ? 'Copied prompt' : 'Copy prompt for static HTML/CSS copy'}</span>
-            </Button>
-          </div>
         </div>
       ) : null}
 
