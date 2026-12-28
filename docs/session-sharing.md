@@ -1,65 +1,82 @@
-# Share a chat with a guest
+# Share a chat with guests
 
-This source feature needs an updated Ember desktop, an updated Kiln and a deployed share relay.
-It is separate from private browser access and **Share this Kiln**. Never send someone your
-remote password, provider key or Kiln token to invite them.
+Ember can share one Kiln chat live to people in a browser — no account, VPN or app on their side.
+Sharing runs from the Ember desktop app through the end-to-end encrypted relay at
+`share.getemberbots.com`. Never send someone your remote password, provider key or Kiln token to
+invite them; the share link is the only credential they need.
 
-1. Open a Kiln chat in the desktop app. Choose **Share**, then **Create link**.
-2. Copy the link and send it privately to one trusted person. Have them open it in a browser,
-   enter a name and choose **Join**. They need no account, VPN or app.
-3. Ask them for the six digits shown in their tab over a channel where you know who they are.
-   The name alone proves nothing. Check the code in **Guest waiting** before admitting them.
-   If it doesn't match, stop sharing and make a new link. The chat must be idle to admit a guest.
-4. Your guest can send up to 30 text prompts during the hour starting when you create the link.
-   Each prompt uses your provider account. One follow-up can wait behind a busy turn.
-   Keep Kiln online. A standalone Kiln can keep sharing after you quit Ember, but the included
-   Kiln stops when you quit. You need Ember to approve tools.
-5. Choose **Stop sharing** to disconnect the guest. Closing or reloading their tab or losing the
-   connection also ends the invitation. Make a fresh link to rejoin. Check the transcript before
-   resending an uncertain message. Stopping sharing does not cancel work Kiln already accepted.
-   Review queued messages and use the chat's Stop control separately as needed.
+## Share a chat
 
-## What your guest can learn
+1. Open a Kiln chat in the desktop app. Choose **Share**, review the tool safety mode and guest
+   prompt limit, then create the link.
+2. Copy the link and send it privately. **The link itself is the encryption key**: anyone who has
+   the full link can read the conversation and join. There is no per-guest approval step — up to
+   16 guests can join with just the link and a chosen name.
+3. If the link might be forwarded, turn on **Require a join code** before creating it and share
+   the code over a channel where you know who you're talking to. A forwarded URL alone then cannot
+   join.
+4. Guests can chat until they reach the link's prompt limit (10, 25, 50 or a custom number of your
+   choice; unlimited is available but warns, because guests spend your model API budget). A short
+   per-minute burst cap and a 16 KB size cap apply to each message regardless.
+5. Choose **Stop sharing** to end it. Ending a share also ends it for every guest at once; make a
+   fresh link to invite people again.
 
-The browser receives new human and assistant text, including live answer text, and general work
-status. Kiln does not send earlier entries, reasoning blocks, tool records, images or other chats.
-**The bot still knows the conversation.** It can repeat private instructions, old messages or
-material it has read in its answers. Use a fresh chat without sensitive context if in doubt.
+## What your guests can learn
+
+**Guests see the full bot conversation** — everything you see, including earlier messages,
+reasoning, tool runs and images, plus new output as it streams. Share a chat whose history you're
+comfortable handing out in full; use a fresh chat without sensitive context if in doubt.
+
+The conversation can also mention private material indirectly. Even in the most restrictive mode
+the bot still knows the chat, so it can repeat old messages or file contents in its answers.
 Guest prompts stay in your transcript, prefixed with their chosen name. Treat those prompts as
-untrusted even after you stop sharing.
+untrusted, even after you stop sharing.
 
-Joining switches off YOLO. Kiln requires individual approval for file and shell tools and blocks
-other tools, including delegation, scheduling and MCP. A shell command you allow can still access
-your machine. This is not a sandbox. Decline anything you would not run yourself. After a
-disconnect or restart, restrictions remain in place so unfinished work cannot inherit automatic
-permissions. Once the chat and queue are idle, review the conversation, then choose **Restricted**
-and **Lift restrictions and resume saved rules**. YOLO stays off until you enable it separately.
+## Tool safety while shared
+
+You pick one of three modes when creating the link, and can change it while the share is live:
+
+- **Ask me before running tools** (recommended): overrides auto-accept and YOLO for the chat, so
+  every tool call waits for your explicit approval in Ember.
+- **Chat only**: disables shell, file and code tools entirely. Guests can read and chat.
+- **Keep current permissions**: keeps the chat's existing approval posture, including YOLO. Only
+  pick this if you would be comfortable with the guest steering the bot yourself.
+
+Whatever the mode, the `agents` and `schedule` tools stay blocked while a share is active, and
+messaging or spawning Helpers stays blocked outside **Keep current permissions**.
+
+A tool call parked while a share is active stays yours forever: it can never be released by
+auto-accept or YOLO later, even after sharing ends. Ending a share also drops guest prompts still
+waiting in the queue, so nothing a guest typed runs in an unshared chat. Work already running when
+you stop is not cancelled — review it and use the chat's Stop control separately as needed.
+
+## Availability
+
+The share lives on your computer: the desktop app connects out to the relay and answers guests
+locally. If Ember quits or your machine drops offline, guests see the share as paused; the relay
+holds the room for about a minute of reconnection, then ends it. A share can run for at most 24
+hours before the relay retires the room.
 
 ## Operate the relay
 
-The Worker in `share/` serves the browser client and pairs two outbound WebSockets in a Durable
-Object. No inbound port, public Kiln listener or Tailscale configuration change is needed.
-The invite fragment contains a random room identifier and encryption key. The browser removes
-the fragment on load. Host and browser encrypt messages with AES-GCM, authenticating direction
-and sequence. The relay stores pairing state until expiry, not chat contents. It sees connection
-metadata, room IDs, timing and traffic sizes. You must trust whoever serves the browser JavaScript
-and anyone who handles the complete link. Do not add analytics or third-party scripts.
+The worker in `packages/share-relay` serves the browser client and routes encrypted frames between
+the host's outbound WebSocket and guests. No inbound port, public Kiln listener or VPN change is
+needed on the host.
 
-Run `wrangler deploy --dry-run` from `share/` to check the bindings. For a public rollout, review
-the Cloudflare account, rate limits and costs first. Deploy the Worker with its assets and SQLite
-Durable Object migration, then attach `share.getemberbots.com` as a custom domain. Alternatively,
-set `EMBER_SHARE_ORIGIN` in Kiln's environment to a trusted dedicated HTTPS origin without a path
-or trailing slash. Do not point it at the desktop browser server. Creating a link connects to the
-relay; opening the dialog only checks Kiln.
+**Encryption.** The link fragment carries a random room key that never reaches the relay. Host and
+guests derive per-guest AES-256-GCM session keys from it; the relay stores no prompts, transcripts
+or keys — only in-memory routing state that disappears with the room. The relay can still see
+connection metadata: room identifiers, timing, traffic sizes and IP addresses. You must trust
+whoever serves the guest JavaScript and anyone who handles a complete link. Do not add analytics
+or third-party scripts.
 
-For local verification, run `wrangler dev --local --port 8796` in `share/`. In another terminal
-at the repository root, run:
+**Cost and abuse limits.** The relay rejects guest request bodies over 64 KiB before buffering
+them, caps each room at 10 concurrent streams and 200 MiB of total traffic, times requests out at
+30 seconds, and retires rooms after 24 hours. Per-IP rate limits apply to joins and guest
+requests. Cloudflare zone-level rate limiting rules are a worthwhile addition on top; see
+`packages/share-relay/README.md` for deploy steps and the optional `RELAY_ACCESS_TOKEN` host gate.
 
-```sh
-EMBER_SHARE_ORIGIN=http://127.0.0.1:8796 bun test ./packages/kiln/test/sessionShare.test.ts
-```
-
-This uses a temporary Kiln database, a faux provider and a mobile-sized Chromium browser.
-After deployment, verify a disposable chat from a phone on cellular with the VPN off. Check
-approval, delivery in both directions, link reuse, expiry, disconnection and ending a share while
-a tool waits. Never use a production chat for the smoke test.
+Deploy with `bun run build:guest`, then `wrangler deploy` using a gitignored `wrangler.local.toml`
+as the README describes. For local verification, run the relay dev server and point Ember at it;
+never use a production chat for a smoke test. Check approval, delivery in both directions, link
+reuse, expiry, disconnection and ending a share while a tool waits.
