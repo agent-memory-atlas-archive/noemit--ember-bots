@@ -398,10 +398,12 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
     const version = ++reads.current;
     setLoading(true);
     setError(null);
-    const isContainerEndpoint = Boolean(endpointsRef.current.find((endpoint) => endpoint.id === id)?.container);
+    const endpoint = endpointsRef.current.find((entry) => entry.id === id);
+    const isContainerEndpoint = Boolean(endpoint?.container);
+    const alreadyCopiedHostProviders = Boolean(endpoint?.container?.passthrough?.providers);
     const [catalog, rawHostCandidates] = await Promise.all([
       piLoadProviders(id),
-      isContainerEndpoint && window.ember?.listHostProvidersForContainer
+      isContainerEndpoint && !alreadyCopiedHostProviders && window.ember?.listHostProvidersForContainer
         ? window.ember.listHostProvidersForContainer(id).catch(() => [])
         : Promise.resolve<HostProviderCandidate[]>([]),
     ]);

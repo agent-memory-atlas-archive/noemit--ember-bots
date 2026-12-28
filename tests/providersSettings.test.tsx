@@ -938,6 +938,78 @@ describe('ProvidersSettings copy and credential removal UX', () => {
       await restore();
     }
   });
+
+  test('hides "Move your local providers into Sandbox" when container already copied host providers', async () => {
+    let hostProviderCalls = 0;
+    const { container, root, restore } = setupDom(async (_endpointId, path, init) => {
+      if (path === '/providers' && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            defaultModel: null,
+            providers: [
+              { id: 'deepinfra', name: 'DeepInfra', hasAuth: true, credential: 'api_key', envVar: null, supportsOAuth: false, apiKeyName: 'DEEPINFRA_API_KEY' },
+              { id: 'openai', name: 'OpenAI', hasAuth: false, credential: null, envVar: null, supportsOAuth: false, apiKeyName: 'OPENAI_API_KEY' },
+            ],
+          },
+        };
+      }
+      if (path === '/custom-providers' && (!init?.method || init.method === 'GET')) {
+        return { ok: true, status: 200, data: { providers: [] } };
+      }
+      if (path === '/providers/opencode-import') {
+        return { ok: true, status: 200, data: { providers: [] } };
+      }
+      return { ok: false, status: 404 };
+    });
+
+    (globalThis as unknown as { window: { ember: Record<string, unknown> } }).window.ember.listHostProvidersForContainer =
+      async () => {
+        hostProviderCalls += 1;
+        return [{ id: 'openai', type: 'api_key', source: 'env', envVar: 'OPENAI_API_KEY' }];
+      };
+
+    try {
+      await React.act(async () => {
+        root.render(
+          <ProvidersSettings
+            onboarding
+            initialEndpointId="pi:sandbox"
+            endpoints={[
+              {
+                id: 'pi:sandbox',
+                label: 'Sandbox',
+                url: 'http://127.0.0.1:45123',
+                token: 'tok',
+                container: {
+                  runtime: 'apple-container',
+                  containerName: 'ember-kiln-sandbox',
+                  image: 'ember-kiln-developer:dev',
+                  preset: 'developer',
+                  hostPort: 45123,
+                  dataVolume: 'ember-kiln-sandbox-data',
+                  workspaceVolume: 'ember-kiln-sandbox-workspace',
+                  cpus: 2,
+                  memoryMb: 4096,
+                  lifetime: 'ember',
+                  kilnVersion: '1.17.0',
+                  passthrough: { providers: true, gitIdentity: true, ghToken: false },
+                },
+              },
+            ]}
+            instances={[{ id: 'pi:sandbox', name: 'Sandbox', kind: 'pi', status: 'ready' }]}
+          />,
+        );
+        await flushMicrotasks();
+      });
+
+      expect(hostProviderCalls).toBe(0);
+      expect(container.textContent).not.toContain('Move your local providers into Sandbox');
+    } finally {
+      await restore();
+    }
+  });
 });
 
 describe('CustomProviders removal guards and error handling', () => {
