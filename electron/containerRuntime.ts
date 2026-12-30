@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { OLLAMA_BRIDGE_PORT } from './ollamaBridgeProxy';
 import type {
   ContainerCredentialPassthrough,
   ContainerEndpointConfig,
@@ -927,10 +928,13 @@ export const seedContainerVolumesCommand = (input: SeedContainerVolumesInput): E
   return wrapRuntimeExec(input.runtime, args);
 };
 
-export const hostOllamaUrlForRuntime = (runtime: ContainerRuntimeKind): string => {
-  if (runtime === 'podman' || runtime === 'wsl-podman') return 'http://host.containers.internal:11434';
-  if (runtime === 'apple-container') return 'http://192.168.64.1:11434';
-  return 'http://host.docker.internal:11434';
+export const hostOllamaUrlForRuntime = (
+  runtime: ContainerRuntimeKind,
+  port: number = OLLAMA_BRIDGE_PORT
+): string => {
+  if (runtime === 'podman' || runtime === 'wsl-podman') return `http://host.containers.internal:${port}`;
+  if (runtime === 'apple-container') return `http://192.168.64.1:${port}`;
+  return `http://host.docker.internal:${port}`;
 };
 
 export type RunContainerArgsInput = {

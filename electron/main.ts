@@ -64,6 +64,7 @@ import {
   type UpdateSessionShareInput,
 } from './sessionShare';
 import { ContainerManager } from './containerManager';
+import { OllamaBridgeProxy } from './ollamaBridgeProxy';
 import { parseRemoteProxyOrigin } from './remoteProxy';
 import { appendCompactLog } from './compactLog';
 import { createAppIconDiagnosticLogger } from './appIconLog';
@@ -1692,6 +1693,8 @@ const devLinuxBinaryArch =
     ? process.env.EMBER_DEV_LINUX_KILN_ARCH
     : undefined;
 
+const ollamaBridgeProxy = new OllamaBridgeProxy();
+
 const containerManager = new ContainerManager({
   emberHome,
   appVersion: app.getVersion(),
@@ -1745,6 +1748,9 @@ ipcMain.handle('ember:containers:create', async (event, raw: unknown) => {
   assertTrustedSender(event);
   const parsed = parseCreateContainerRequest(raw);
   if (!parsed.ok) return parsed;
+  if (parsed.request.passthrough?.ollama) {
+    await ollamaBridgeProxy.ensureStarted();
+  }
   const snapshot = readEmberSettings().piEndpoints;
   const result = await containerManager.create(parsed.request, snapshot, (progress) => {
     if (!event.sender.isDestroyed()) {
@@ -1963,6 +1969,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   isLocalHarnessStarting = harnessBoot.isStarting;
   const initialEndpoints = readEmberSettings().piEndpoints;
   sshTunnels.sync(initialEndpoints);
+  ollamaBridgeProxy.sync(initialEndpoints);
   void containerManager.startEmberLifetimeContainers(initialEndpoints).catch(() => {});
   refreshRemoteServer();
   createWindow();
@@ -2148,6 +2155,7 @@ app.on('before-quit', (event) => {
   void sessionShareManager
     .dispose()
     .catch(() => {})
+    .then(() => ollamaBridgeProxy.stop().catch(() => {}))
     .then(() => {
       try {
         return containerManager.stopEmberLifetimeContainers(readEmberSettings().piEndpoints).catch(() => {});

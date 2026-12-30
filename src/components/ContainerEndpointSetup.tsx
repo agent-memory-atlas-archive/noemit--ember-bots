@@ -965,8 +965,8 @@ export default function ContainerEndpointSetup({
                     <span className="font-medium text-foreground">Use Ollama from this computer</span>{' '}
                     <span className="text-muted-foreground">
                       {probe.availableCredentials.ollama
-                        ? '(Ollama detected — configure OLLAMA_HOST=0.0.0.0 on your computer if the container cannot reach it)'
-                        : '(lets this container use local Ollama models running on this computer)'}
+                        ? '(Ollama detected — Ember bridges this container to your local Ollama automatically)'
+                        : '(lets this container use local Ollama models running on this computer via Ember’s local bridge)'}
                     </span>
                   </span>
                 </label>

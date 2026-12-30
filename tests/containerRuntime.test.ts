@@ -489,10 +489,10 @@ describe('containerRuntime cross-platform best practices & command safety', () =
   });
 
   test('hostOllamaUrlForRuntime and ollamaHost pass OLLAMA_HOST (plus host-gateway on Linux Docker)', () => {
-    expect(hostOllamaUrlForRuntime('podman')).toBe('http://host.containers.internal:11434');
-    expect(hostOllamaUrlForRuntime('wsl-podman')).toBe('http://host.containers.internal:11434');
-    expect(hostOllamaUrlForRuntime('docker')).toBe('http://host.docker.internal:11434');
-    expect(hostOllamaUrlForRuntime('apple-container')).toBe('http://192.168.64.1:11434');
+    expect(hostOllamaUrlForRuntime('podman')).toBe('http://host.containers.internal:57822');
+    expect(hostOllamaUrlForRuntime('wsl-podman')).toBe('http://host.containers.internal:57822');
+    expect(hostOllamaUrlForRuntime('docker')).toBe('http://host.docker.internal:57822');
+    expect(hostOllamaUrlForRuntime('apple-container')).toBe('http://192.168.64.1:57822');
 
     const linuxDocker = runContainerCommand({
       runtime: 'docker',
@@ -507,7 +507,7 @@ describe('containerRuntime cross-platform best practices & command safety', () =
       ollamaHost: true,
     });
     expect(linuxDocker.args).toContain('--add-host=host.docker.internal:host-gateway');
-    expect(linuxDocker.args).toContain('OLLAMA_HOST=http://host.docker.internal:11434');
+    expect(linuxDocker.args).toContain('OLLAMA_HOST=http://host.docker.internal:57822');
 
     const apple = runContainerCommand({
       runtime: 'apple-container',
@@ -521,7 +521,7 @@ describe('containerRuntime cross-platform best practices & command safety', () =
       memoryMb: 4096,
       ollamaHost: true,
     });
-    expect(apple.args).toContain('OLLAMA_HOST=http://192.168.64.1:11434');
+    expect(apple.args).toContain('OLLAMA_HOST=http://192.168.64.1:57822');
     expect(apple.args).not.toContain('--add-host=host.docker.internal:host-gateway');
   });
 });
