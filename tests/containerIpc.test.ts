@@ -59,7 +59,7 @@ describe('container IPC payload validation', () => {
       ok: true,
       request: {
         label: 'Sandbox',
-        passthrough: { providers: false, gitIdentity: false, ghToken: false },
+        passthrough: { providers: false, gitIdentity: false, ghToken: false, ollama: false },
       },
     });
 
@@ -72,7 +72,7 @@ describe('container IPC payload validation', () => {
       cpus: 4,
       memoryMb: 4096,
       lifetime: 'ember',
-      passthrough: { providers: true, gitIdentity: true, ghToken: false },
+      passthrough: { providers: true, gitIdentity: true, ghToken: false, ollama: true },
     });
     expect(full).toEqual({
       ok: true,
@@ -85,7 +85,7 @@ describe('container IPC payload validation', () => {
         cpus: 4,
         memoryMb: 4096,
         lifetime: 'ember',
-        passthrough: { providers: true, gitIdentity: true, ghToken: false },
+        passthrough: { providers: true, gitIdentity: true, ghToken: false, ollama: true },
       },
     });
   });
