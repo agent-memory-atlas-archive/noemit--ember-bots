@@ -905,6 +905,7 @@ export type EmberSettings = {
   interfaceSize: TextSize;
   /** Only list sessions active within this many hours; 0 means show everything. */
   sessionWindowHours: number;
+  sessionWindowPromptSeen?: boolean;
   /**
    * Instances the person switched off in the top bar's Instances menu. A hidden host's sessions,
    * outage row and palette entries are all filtered out — and, unlike the in-memory set this used
@@ -1083,6 +1084,7 @@ export const SESSION_WINDOWS: Array<{ hours: number; label: string }> = [
   { hours: 5, label: 'Last 5 hours' },
   { hours: 24, label: 'Last day' },
   { hours: 48, label: 'Last 2 days' },
+  { hours: 72, label: 'Last 3 days' },
   { hours: 120, label: 'Last 5 days' },
   { hours: 24 * 14, label: 'Last 2 weeks' },
   { hours: 0, label: 'All time' },

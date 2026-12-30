@@ -4,8 +4,13 @@ import { resolveAvatarIdentity } from '../blob/seed';
 import { effectiveBlobStyle } from '../blob/styles';
 import ArchiveSessionDialog from '../components/ArchiveSessionDialog';
 import PromoteWorkerDialog from '../components/PromoteWorkerDialog';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { useActiveDocumentPreview } from '../lib/documentExploration';
+import {
+  SESSION_WINDOW_THREE_DAYS_HOURS,
+  shouldShowSessionWindowPrompt,
+} from '../lib/sessionWindowPrompt';
 import type { ViewerImage } from '../lib/gallery';
 import { effectiveInstanceDefaultModel } from '../lib/instanceDefaultModel';
 import type { OnboardingState } from '../lib/onboarding';
@@ -100,6 +105,7 @@ type AppDialogsProps = {
   setAvatarPickerSession: React.Dispatch<React.SetStateAction<Session | null>>;
 
   settingsActivated: boolean;
+  settingsLoaded: boolean;
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsView: SettingsView;
@@ -195,6 +201,7 @@ export function AppDialogs({
   handleReloadSession,
   setAvatarPickerSession,
   settingsActivated,
+  settingsLoaded,
   settingsOpen,
   setSettingsOpen,
   settingsView,
@@ -469,6 +476,61 @@ export function AppDialogs({
             }}
           />
         </React.Suspense>
+      ) : null}
+
+      {shouldShowSessionWindowPrompt({
+        settingsLoaded,
+        onboardingOpen,
+        settingsOpen,
+        sessionWindowHours: settings.sessionWindowHours,
+        promptSeen: settings.sessionWindowPromptSeen,
+        activeSessionCount: allSessions.filter((session) => !session.archived).length,
+      }) ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              void handleSettings({ sessionWindowPromptSeen: true }, { preserveActionError: true });
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-[440px]">
+            <DialogHeader>
+              <DialogTitle>Show only recent chats in the sidebar?</DialogTitle>
+              <DialogDescription>
+                You have more than 10 chats now. Would you like Ember to show only chats from the last 3 days in the
+                sidebar? Older chats stay searchable, and you can change this anytime in Settings → Conversations.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void handleSettings({ sessionWindowPromptSeen: true }, { preserveActionError: true });
+                }}
+              >
+                Keep all time
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  void handleSettings(
+                    {
+                      sessionWindowHours: SESSION_WINDOW_THREE_DAYS_HOURS,
+                      sessionWindowPromptSeen: true,
+                    },
+                    { preserveActionError: true }
+                  );
+                }}
+              >
+                Show last 3 days
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </>
   );

@@ -139,7 +139,7 @@ type Instance = {
 
 const DEFAULT_THEME_ID = 'stone';
 const DEFAULT_BLOB_STYLE: BlobStyle = 'buddy';
-const DEFAULT_SESSION_WINDOW_HOURS = 48;
+const DEFAULT_SESSION_WINDOW_HOURS = 0;
 
 /** The three widths the session list can take; anything else reads as the familiar rail. */
 const isRailMode = (value: unknown): value is 'mini' | 'normal' | 'wide' =>
@@ -444,6 +444,7 @@ const parseStaticEmberSettings = (root: Record<string, unknown>): StaticEmberSet
     sessionWindowHours: isWindowHours(root.sessionWindowHours)
       ? root.sessionWindowHours
       : DEFAULT_SESSION_WINDOW_HOURS,
+    sessionWindowPromptSeen: root.sessionWindowPromptSeen === true,
     hiddenInstances: parseStringArray(root.hiddenInstances),
     dismissedInstances: parseStringArray(root.dismissedInstances),
     dismissedSshHosts: parseStringArray(root.dismissedSshHosts),
@@ -1172,6 +1173,9 @@ const applySettingsPatch = async (patch: unknown, localChoice?: UpdateCheckConse
   if (isTextSize(value.composerSize)) settings.composerSize = value.composerSize;
   if (isTextSize(value.interfaceSize)) settings.interfaceSize = value.interfaceSize;
   if (isWindowHours(value.sessionWindowHours)) settings.sessionWindowHours = value.sessionWindowHours;
+  if (typeof value.sessionWindowPromptSeen === 'boolean') {
+    settings.sessionWindowPromptSeen = value.sessionWindowPromptSeen;
+  }
   if (value.hiddenInstances !== undefined) settings.hiddenInstances = parseStringArray(value.hiddenInstances);
   if (value.dismissedInstances !== undefined) settings.dismissedInstances = parseStringArray(value.dismissedInstances);
   if (value.dismissedSshHosts !== undefined) settings.dismissedSshHosts = parseStringArray(value.dismissedSshHosts);

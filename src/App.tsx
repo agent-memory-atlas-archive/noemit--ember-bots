@@ -1311,6 +1311,7 @@ export default function App() {
                   handleReloadSession={lifecycle.handleReloadSession}
                   setAvatarPickerSession={setAvatarPickerSession}
                   settingsActivated={settingsActivated}
+                  settingsLoaded={settingsLoaded}
                   settingsOpen={settingsOpen}
                   setSettingsOpen={setSettingsOpen}
                   settingsView={settingsView}

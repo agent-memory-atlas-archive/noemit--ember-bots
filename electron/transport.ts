@@ -1185,6 +1185,8 @@ export type EmberSettings = {
   interfaceSize: TextSize;
   /** Only list sessions active within this many hours; 0 means no limit. */
   sessionWindowHours: number;
+  /** Whether the one-time prompt offering a 3-day chat window after >10 chats has been handled. */
+  sessionWindowPromptSeen?: boolean;
   /** Instances switched off in the Instances menu; their sessions are filtered out everywhere. */
   hiddenInstances: string[];
   /** OpenChamber / external instances permanently forgotten from the instance list. */
