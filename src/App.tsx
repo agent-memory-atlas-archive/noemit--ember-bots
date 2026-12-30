@@ -2,7 +2,7 @@ import * as React from 'react';
 import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { AutoAcceptPolicy, ModelList, ScheduledTask } from './api';
-import { AppDialogs, AppRootOverlays, ModelUsagePanel, ScheduledView } from './app/AppDialogs';
+import { AppDialogs, AppRootOverlays, ScheduledView } from './app/AppDialogs';
 import { FeedbackBanner } from './app/FeedbackBanner';
 import { SessionColumn, type SessionColumnSharedProps } from './app/SessionColumn';
 import { useAnnotationNavigationGuard, useAnnotationsAndNotes } from './app/useAnnotationsAndNotes';
@@ -124,9 +124,7 @@ export default function App() {
   const [settingsView, setSettingsView] = React.useState<SettingsView>('providers');
   /** The host whose Providers screen is open, when it was opened from a session's model picker. */
   const [providerEndpointId, setProviderEndpointId] = React.useState<string | undefined>(undefined);
-  /** The Usage view, a sibling of Home rather than a dialog over it. */
-  const [usageOpen, setUsageOpen] = React.useState(false);
-  /** The Scheduled view: runs newest-first and recurring plans, a fourth top-bar tab. */
+  /** The Scheduled view: runs newest-first and recurring plans. */
   const [scheduledOpen, setScheduledOpen] = React.useState(false);
   const [archiveOpen, setArchiveOpen] = React.useState(false);
   const [archiveConfirmKey, setArchiveConfirmKey] = React.useState<string | null>(null);
@@ -207,7 +205,6 @@ export default function App() {
     setNewSessionDirectory,
     setDraftPendingId,
     setDraftAppearance,
-    setUsageOpen,
     setScheduledOpen,
     instances,
     instancesLoaded,
@@ -434,8 +431,6 @@ export default function App() {
     newSessionInstanceId,
     setNewSessionInstanceId,
     setNewSessionDirectory,
-    usageOpen,
-    setUsageOpen,
     setScheduledOpen,
     setArchiveOpen,
     setArchiveConfirmKey,
@@ -678,7 +673,7 @@ export default function App() {
       initialWorkspaceChosen.current = true;
       return;
     }
-    if (usageOpen || scheduledOpen || archiveOpen) return;
+    if (scheduledOpen || archiveOpen) return;
     const latest = [...selectorSessions].sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
     if (latest) {
       initialWorkspaceChosen.current = true;
@@ -694,7 +689,6 @@ export default function App() {
     workspaceColumns.length,
     selectorSessions,
     newSessionInstanceId,
-    usageOpen,
     scheduledOpen,
     archiveOpen,
     defaultEmptyHomeTarget,
@@ -944,7 +938,7 @@ export default function App() {
       <ImageViewerContext.Provider value={imageViewerApi}>
         <MotionConfig reducedMotion="user">
           <WorkspaceConnection
-            activeKey={!newSessionInstanceId && !usageOpen && !scheduledOpen ? selectors.selectedKey : null}
+            activeKey={!newSessionInstanceId && !scheduledOpen ? selectors.selectedKey : null}
             color={blobColor(effectiveBlobStyle(settings.blobStyle), avatars.selectedIdentity)}
           >
             <TooltipProvider delayDuration={300}>
@@ -975,24 +969,15 @@ export default function App() {
                   }
                   onRefresh={() => void streams.refreshInstances()}
                   onShowSessions={workspace.showSessions}
-                  onShowUsage={() =>
-                    navigateWithAnnotations(() => {
-                      setMobileRailOpen(false);
-                      setScheduledOpen(false);
-                      setUsageOpen(true);
-                    })
-                  }
-                  usageActive={usageOpen}
                   onShowScheduled={() =>
                     navigateWithAnnotations(() => {
                       setMobileRailOpen(false);
-                      setUsageOpen(false);
                       setScheduledOpen(true);
                     })
                   }
                   scheduledActive={scheduledOpen}
                   unseenScheduledRuns={selectors.unseenScheduledRunsCount}
-                  hideNavigation={usageOpen || scheduledOpen}
+                  hideNavigation={scheduledOpen}
                   onOpenSettings={() =>
                     navigateWithAnnotations(() => {
                       setMobileRailOpen(false);
@@ -1040,7 +1025,7 @@ export default function App() {
 
                 <div className="relative flex min-h-0 flex-1">
                   {/* The workspace keeps its rail available even when every column is closed. */}
-                  {mobileRailOpen && !usageOpen && !scheduledOpen ? (
+                  {mobileRailOpen && !scheduledOpen ? (
                     <button
                       type="button"
                       className="absolute inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
@@ -1048,7 +1033,7 @@ export default function App() {
                       aria-label="Close sessions sidebar"
                     />
                   ) : null}
-                  {!usageOpen && !scheduledOpen ? (
+                  {!scheduledOpen ? (
                     <LeftRail
                       onRenameSession={(session, title) => void lifecycle.renameByHuman(session, title)}
                       mode={settings.railMode}
@@ -1135,12 +1120,6 @@ export default function App() {
                             retryingInstances={refreshing}
                           />
                         </React.Suspense>
-                      ) : usageOpen ? (
-                        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background px-4 py-3">
-                          <React.Suspense fallback={null}>
-                            <ModelUsagePanel instances={instances} modelsByInstance={modelsByInstance} />
-                          </React.Suspense>
-                        </div>
                       ) : newSessionInstanceId || workspace.columns.length === 0 ? (
                         <ChatView
                           session={null}

@@ -4,6 +4,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'computers', label: 'Computers', description: 'Choose where your bots run and set defaults for new chats.' },
   { id: 'appearance', label: 'Appearance', description: 'Adjust colors, text sizes and chat avatars.' },
   { id: 'conversations', label: 'Conversations', description: 'Choose which chats stay in the sidebar and how unread replies work.' },
+  { id: 'usage', label: 'Usage', description: 'Model calls across your computers, including background tasks and tool steps.' },
   { id: 'remote', label: 'Remote access', description: 'Open this Ember in a browser, or let another Ember connect to this Kiln.' },
   { id: 'updates', label: 'Updates', description: 'Check for Ember desktop updates and compare Kiln versions across your machines.' },
 ] as const;

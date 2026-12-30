@@ -1,7 +1,7 @@
 import DesktopUpdates from './DesktopUpdates';
 import { scheduledBadgeTitle } from '../lib/scheduledView';
 import * as React from 'react';
-import { BarChart3, CalendarClock, ChevronDown, CircleArrowUp, MessagesSquare, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Settings } from 'lucide-react';
+import { CalendarClock, ChevronDown, CircleArrowUp, MessagesSquare, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/shortcuts';
 import { readyInstanceCount } from '@/lib/instanceHealth';
@@ -42,9 +42,6 @@ type Props = {
 
   /** Back to the workspace (rail + columns); opens the most recent session if none is open. */
   onShowSessions: () => void;
-  /** The usage view, as a sibling of Home rather than a dialog over it. */
-  onShowUsage: () => void;
-  usageActive: boolean;
   /** The scheduled view: runs newest-first and the plans that trigger them. */
   onShowScheduled?: () => void;
   scheduledActive?: boolean;
@@ -144,8 +141,6 @@ export default function InstanceBar({
   onOpenInstanceSettings,
   onOpenUpdateSettings,
   onShowSessions,
-  onShowUsage,
-  usageActive,
   onShowScheduled,
   scheduledActive = false,
   unseenScheduledRuns = 0,
@@ -228,27 +223,19 @@ export default function InstanceBar({
         <Settings aria-hidden="true" className="size-[18px]" />
       </button></TooltipTrigger><TooltipContent>Settings</TooltipContent></Tooltip>
 
-      {/* The three views, side by side: a tab bar, not a row of toggles. */}
+      {/* The workspace views, side by side: a tab bar, not a row of toggles. */}
       <div
         role="group"
         aria-label="Views"
         className="no-drag flex h-7 flex-none items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
       >
         <ViewTab
-          active={!usageActive && !scheduledActive}
+          active={!scheduledActive}
           onClick={onShowSessions}
           label="Sessions"
           icon={<MessagesSquare className="size-3.5" aria-hidden="true" />}
           ariaLabel="Sessions — the workspace and its columns"
           title="The workspace: open sessions and their columns"
-        />
-        <ViewTab
-          active={usageActive}
-          onClick={onShowUsage}
-          label="Usage"
-          icon={<BarChart3 className="size-3.5" aria-hidden="true" />}
-          ariaLabel="Usage — model calls and tokens"
-          title="What each model has been doing"
         />
         {onShowScheduled ? (
           <ViewTab

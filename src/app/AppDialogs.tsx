@@ -35,7 +35,6 @@ import { SessionColumn, type SessionColumnSharedProps } from './SessionColumn';
 
 const SettingsPanel = React.lazy(() => import('../components/SettingsPanel'));
 const OnboardingWizard = React.lazy(() => import('../components/OnboardingWizard'));
-export const ModelUsagePanel = React.lazy(() => import('../components/ModelUsagePanel'));
 export const ScheduledView = React.lazy(() => import('../components/ScheduledView'));
 const AvatarPicker = React.lazy(() => import('../components/AvatarPicker'));
 const CommandPalette = React.lazy(() => import('../components/CommandPalette'));

@@ -15,6 +15,7 @@ import { kilnUpdateState } from '../lib/kilnUpdateNotice';
 import { useDesktopUpdateSnapshot } from '../hooks/useDesktopUpdateSnapshot';
 import { SETTINGS_SECTIONS, settingsSection, type SettingsView } from '../lib/settingsNavigation';
 import LocalTokenSettings from './LocalTokenSettings';
+import ModelUsagePanel from './ModelUsagePanel';
 import ProvidersSettings from './ProvidersSettings';
 import { ModelExperienceSettings } from './ModelScorecard';
 import { INSTANCE_MARKER_COLORS } from '../blob/contrast';
@@ -1104,6 +1105,10 @@ export default function SettingsPanel({
                 <p className="font-medium text-foreground">Unread replies</p>
                 <p className="mt-1">Opening a chat, copying, or replying never marks a reply read. Use New unread messages to jump, then Mark as read when ready, or mute a chat from its menu.</p>
               </section>
+            </TabsContent>
+
+            <TabsContent value="usage" className="mt-0 flex flex-col gap-4">
+              <ModelUsagePanel instances={instances} modelsByInstance={modelsByInstance} embedded />
             </TabsContent>
 
             <TabsContent value="remote" className="mt-0 flex flex-col gap-6">

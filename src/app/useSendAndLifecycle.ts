@@ -182,8 +182,6 @@ type Options = {
   newSessionInstanceId: string | null;
   setNewSessionInstanceId: React.Dispatch<React.SetStateAction<string | null>>;
   setNewSessionDirectory: React.Dispatch<React.SetStateAction<string | null>>;
-  usageOpen: boolean;
-  setUsageOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setScheduledOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArchiveOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArchiveConfirmKey: React.Dispatch<React.SetStateAction<string | null>>;
@@ -333,8 +331,6 @@ export function useSendAndLifecycle({
   newSessionInstanceId,
   setNewSessionInstanceId,
   setNewSessionDirectory,
-  usageOpen,
-  setUsageOpen,
   setScheduledOpen,
   setArchiveOpen,
   setArchiveConfirmKey,
@@ -926,12 +922,11 @@ export function useSendAndLifecycle({
     pendingId: null as string | null,
     activeSession: null as string | null,
     newSessionInstanceId: null as string | null,
-    usageOpen: false,
   });
-  draftPaneRef.current = { pendingId: draftPendingId, activeSession, newSessionInstanceId, usageOpen };
+  draftPaneRef.current = { pendingId: draftPendingId, activeSession, newSessionInstanceId };
   const paneShowsPending = (id: string, instanceId?: string): boolean => {
     const pane = draftPaneRef.current;
-    if (pane.pendingId !== id || pane.newSessionInstanceId === null || pane.activeSession || pane.usageOpen) {
+    if (pane.pendingId !== id || pane.newSessionInstanceId === null || pane.activeSession) {
       return false;
     }
     return instanceId === undefined || pane.newSessionInstanceId === instanceId;
@@ -962,7 +957,6 @@ export function useSendAndLifecycle({
     setActiveSession(null);
     setNewSessionInstanceId(pending.options.instanceId);
     setNewSessionDirectory(pending.options.directory);
-    setUsageOpen(false);
     setScheduledOpen(false);
     setDraftPendingId(id);
   };

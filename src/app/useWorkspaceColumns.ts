@@ -37,7 +37,6 @@ type Options = {
   setNewSessionDirectory: React.Dispatch<React.SetStateAction<string | null>>;
   setDraftPendingId: (id: string | null) => void;
   setDraftAppearance: React.Dispatch<React.SetStateAction<DraftAppearance | null>>;
-  setUsageOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setScheduledOpen: React.Dispatch<React.SetStateAction<boolean>>;
   instances: Instance[];
   instancesLoaded: boolean;
@@ -68,7 +67,6 @@ export function useWorkspaceColumns({
   setNewSessionDirectory,
   setDraftPendingId,
   setDraftAppearance,
-  setUsageOpen,
   setScheduledOpen,
   instances,
   instancesLoaded,
@@ -180,8 +178,7 @@ export function useWorkspaceColumns({
     setNewSessionDirectory(null);
     // The draft is gone; a create still in flight keeps going in the background.
     setDraftPendingId(null);
-    // Opening a session exits the activity home, Usage, and Scheduled views.
-    setUsageOpen(false);
+    // Opening a session exits the activity home and Scheduled views.
     setScheduledOpen(false);
   }, [
     saveCurrentLayout,
@@ -194,7 +191,6 @@ export function useWorkspaceColumns({
     setOpenSessions,
     setScheduledOpen,
     setThreadModalKey,
-    setUsageOpen,
   ]);
   const performOpenSessionRef = React.useRef(performOpenSession);
   performOpenSessionRef.current = performOpenSession;
@@ -219,7 +215,6 @@ export function useWorkspaceColumns({
     const ownedKeys = new Set(owned.map(sessionKey));
     const projectKey = projectIdentityKey(instanceId, project.id);
     saveCurrentLayout();
-    setUsageOpen(false);
     setScheduledOpen(false);
     if (owned.length === 0) {
       projectLayoutsRef.current.delete(projectKey);
@@ -282,7 +277,6 @@ export function useWorkspaceColumns({
     setNewSessionInstanceId,
     setOpenSessions,
     setScheduledOpen,
-    setUsageOpen,
     showActionError,
   ]);
 
@@ -296,7 +290,6 @@ export function useWorkspaceColumns({
     setNewSessionInstanceId(null);
     setNewSessionDirectory(null);
     // Working on a session leaves the activity home.
-    setUsageOpen(false);
     setScheduledOpen(false);
     setMinimizedSessions((prev) => {
       if (!prev.has(key)) return prev;
@@ -304,7 +297,7 @@ export function useWorkspaceColumns({
       next.delete(key);
       return next;
     });
-  }, [setActiveSession, setMinimizedSessions, setNewSessionDirectory, setNewSessionInstanceId, setScheduledOpen, setUsageOpen]);
+  }, [setActiveSession, setMinimizedSessions, setNewSessionDirectory, setNewSessionInstanceId, setScheduledOpen]);
   const performActivateSessionRef = React.useRef(performActivateSession);
   performActivateSessionRef.current = performActivateSession;
   const activateSession = React.useCallback((key: string) => {
@@ -415,13 +408,12 @@ export function useWorkspaceColumns({
       const key = (columnsRef.current[slot] ?? openSessionsRef.current[slot]);
       if (!key) return;
       event.preventDefault();
-      setUsageOpen(false);
       setScheduledOpen(false);
       activateSession(key);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activateSession, setScheduledOpen, setUsageOpen]);
+  }, [activateSession, setScheduledOpen]);
 
   // Persist the workspace after the initial restore. The guarded ref keeps the first render
   // (empty defaults) from clobbering what main just handed back.
@@ -494,7 +486,6 @@ export function useWorkspaceColumns({
     // Deliberately a fresh draft, even while another one is still being created: the earlier
     // attempt keeps going and reports itself when it lands.
     setDraftPendingId(null);
-    setUsageOpen(false);
     setScheduledOpen(false);
   }, [
     setActiveSession,
@@ -503,7 +494,6 @@ export function useWorkspaceColumns({
     setNewSessionDirectory,
     setNewSessionInstanceId,
     setScheduledOpen,
-    setUsageOpen,
     showActionError,
   ]);
 
@@ -519,7 +509,6 @@ export function useWorkspaceColumns({
    * rail and the tab strip); nothing is open at all (load the most recently updated session).
    */
   const showSessions = React.useCallback(() => {
-    setUsageOpen(false);
     setScheduledOpen(false);
     const open = openSessionsRef.current;
     if (open.length === 0) {
@@ -539,7 +528,7 @@ export function useWorkspaceColumns({
       open[0];
     // activateSession clears the sticky minimized flag, which is what brings the tab back.
     if (target) activateSession(target);
-  }, [activateSession, openSession, sessionsByInstanceRef, setScheduledOpen, setUsageOpen, settingsRef]);
+  }, [activateSession, openSession, sessionsByInstanceRef, setScheduledOpen, settingsRef]);
 
   return {
     openSessions,

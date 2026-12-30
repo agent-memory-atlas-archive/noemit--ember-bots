@@ -9,6 +9,7 @@ import { modelRefKey, type Instance } from '../types';
 type Props = {
   instances: Instance[];
   modelsByInstance: Record<string, ModelList>;
+  embedded?: boolean;
 };
 
 const ALL = '__all';
@@ -58,7 +59,7 @@ const sinceForDays = (days: number, now: number): number | undefined => {
  * Authoritative model usage across connected Kilns (`GET /usage?report=models`) with local `modelStats`
  * fallback for OpenChamber or legacy Kilns.
  */
-export default function ModelUsagePanel({ instances, modelsByInstance }: Props) {
+export default function ModelUsagePanel({ instances, modelsByInstance, embedded = false }: Props) {
   const { records, error, loading } = useModelStats();
   const [instanceId, setInstanceId] = React.useState(ALL);
   const [days, setDays] = React.useState(30);
@@ -263,12 +264,14 @@ export default function ModelUsagePanel({ instances, modelsByInstance }: Props) 
       className="flex min-h-0 w-full flex-1 flex-col gap-3"
       aria-label="Model usage"
     >
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h1 className="text-[14px] font-semibold tracking-wide text-highlight">Usage</h1>
-        <p className="text-[12px] text-muted-foreground">
-          Model calls across your computers, including background tasks and tool steps.
-        </p>
-      </div>
+      {!embedded ? (
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h1 className="text-[14px] font-semibold tracking-wide text-highlight">Usage</h1>
+          <p className="text-[12px] text-muted-foreground">
+            Model calls across your computers, including background tasks and tool steps.
+          </p>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <Select value={effectiveInstanceId} onValueChange={setInstanceId}>
