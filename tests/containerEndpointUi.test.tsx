@@ -89,6 +89,8 @@ describe('Container endpoint UI', () => {
 
     expect(html).toContain('aria-label="Containers"');
     expect(html).toContain('Create a container');
+    expect(html).toContain('Running');
+    expect(html).not.toContain('Other computers');
     expect(html).toContain('Podman (ember-kiln-research · Developer · Empty workspace)');
     expect(html).toContain('aria-label="Stop Research Sandbox"');
     expect(html).toContain('aria-label="Restart Research Sandbox"');

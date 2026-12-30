@@ -363,6 +363,210 @@ export default function EndpointsSettings({
   };
   const otherComputers = endpoints.filter(endpoint => canRemoveEndpoint(endpoint) &&
     !(onboarding && instances.some(instance => instance.id === endpoint.id && isLocalKiln(instance))));
+  const containerComputers = !onboarding && canContainer
+    ? otherComputers.filter((endpoint) => Boolean(endpoint.container))
+    : [];
+  const nonContainerComputers = !onboarding && canContainer
+    ? otherComputers.filter((endpoint) => !endpoint.container)
+    : otherComputers;
+
+  const renderEndpointCard = (endpoint: PiEndpoint) => {
+    const instance = instances.find(i => i.id === endpoint.id);
+    const updateOlder = Boolean(endpoint.ssh && canSsh && instance && kilnUpdateState(instance) === 'older');
+    const containerUpdateOlder = Boolean(endpoint.container && canContainer && instance && kilnUpdateState(instance) === 'older');
+    const restarting = containerActionId === `${endpoint.id}:restart`;
+    const showStop = instance?.status === 'ready' || instance?.status === 'unsupported' || containerActionId === `${endpoint.id}:stop`;
+    const statusLabel = endpoint.container
+      ? ({ ready: 'Running', checking: 'Checking…', unreachable: 'Stopped', unsupported: 'Needs Kiln update' })[instance?.status ?? 'checking']
+      : ({ ready: 'Connected', checking: 'Checking connection', unreachable: 'Not answering', unsupported: 'Needs a compatible Kiln' })[instance?.status ?? 'checking'];
+    return <div data-endpoint={endpoint.id} key={endpoint.id} className="rounded-lg border bg-background/80 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{endpoint.label}</span>
+        <span className={
+          endpoint.container
+            ? `rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                instance?.status === 'ready'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : instance?.status === 'unreachable'
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`
+            : 'text-muted-foreground'
+        }>{statusLabel}</span>
+        {onSelectRemote && (
+          <Button size="sm" disabled={saving || removingInFlight !== null} onClick={() => {
+            onSelectRemote(endpoint.id);
+            if (instance?.status !== 'ready') onRefreshInstances?.();
+          }}>{instance?.status === 'ready' ? 'Use' : 'Retry'} {endpoint.label}</Button>
+        )}
+        {desktop && <>
+          <Button size="xs" variant="ghost" disabled={testing !== null || mutating} onClick={() => void test(endpoint, endpoint.id)}>{testing === endpoint.id ? 'Testing…' : 'Test'}</Button>
+          {endpoint.container && canContainer ? (
+            <>
+              {instance?.status === 'unreachable' ? (
+                <Button size="xs" variant="outline" aria-label={`Start ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'start')}>
+                  <Play className="size-3" aria-hidden="true" />
+                  {containerActionId === `${endpoint.id}:start` ? 'Starting…' : 'Start'}
+                </Button>
+              ) : showStop ? (
+                <Button size="xs" variant="ghost" aria-label={`Stop ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'stop')}>
+                  <Square className="size-3" aria-hidden="true" />
+                  {containerActionId === `${endpoint.id}:stop` ? 'Stopping…' : 'Stop'}
+                </Button>
+              ) : null}
+              <Button size="xs" variant="ghost" aria-label={`Restart ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'restart')}>
+                <RotateCw className={restarting ? 'size-3 animate-spin' : 'size-3'} aria-hidden="true" />
+                {restarting ? 'Restarting…' : 'Restart'}
+              </Button>
+              {containerUpdateOlder ? (
+                <Button size="xs" variant="outline" aria-label={`Update Kiln in ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'update')}>
+                  <ArrowUpCircle className="size-3" aria-hidden="true" />
+                  {containerActionId === `${endpoint.id}:update` ? 'Updating container…' : 'Update Kiln'}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+          {updateOlder ? (
+            <Button size="xs" variant="outline" disabled={mutating} onClick={() => void updateSshEndpoint(endpoint)}>
+              <ArrowUpCircle className="size-3" aria-hidden="true" />
+              {updatingSshId === endpoint.id ? 'Updating via SSH…' : 'Update via SSH'}
+            </Button>
+          ) : null}
+          <Button size="xs" variant="ghost" disabled={mutating} onClick={() => {
+            setRemoving(null);
+            setRemoveError('');
+            changeDraft(endpoint);
+            setEditing(endpoint.id);
+            setLocation('remote');
+            if (connectionForm.current) {
+              connectionForm.current.open = true;
+              connectionForm.current.scrollIntoView?.({ block: 'nearest' });
+            }
+          }}>Edit {endpoint.label}</Button>
+          {canRemoveEndpoint(endpoint) && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={mutating}
+              onClick={() => {
+                setRemoving(endpoint.id);
+                setRemoveError('');
+                if (editing === endpoint.id) {
+                  changeDraft(empty);
+                  setEditing(null);
+                }
+              }}
+            >
+              <Trash2 />Remove {endpoint.label}
+            </Button>
+          )}
+        </>}
+      </div>
+      <p className="mt-1 break-all text-muted-foreground">
+        {endpoint.container
+          ? `${containerRuntimeLabel(endpoint.container.runtime)} (${endpoint.container.containerName} · ${endpoint.container.preset === 'minimal' ? 'Minimal' : 'Developer'} · ${endpoint.container.workspaceHostPath ? `${endpoint.container.workspaceHostPath}${endpoint.container.workspaceReadOnly ? ' (read-only)' : ''}` : 'Empty workspace'}) · ${endpoint.url}`
+          : endpoint.ssh
+            ? `via SSH (${endpoint.ssh.target} · ${endpoint.ssh.lifetime === 'ephemeral' ? 'This session only' : 'Background service'}) · ${endpoint.url}`
+            : endpoint.url}
+      </p>
+      {results[endpoint.id] && <p className="mt-2" role="status">{results[endpoint.id]}</p>}
+      {desktop && canRemoveEndpoint(endpoint) && removing === endpoint.id ? (
+        <div className="mt-2 space-y-2 border-t pt-2" role="group" aria-label={`Remove ${endpoint.label}`}>
+          <p className="text-muted-foreground">
+            {endpoint.container && canContainer ? (
+              <>
+                Choose how to remove {endpoint.label} from Ember. Disconnect only leaves the container running. Remove container (keep data) stops and removes the container while keeping its data volume. Remove container &amp; delete data stops the container and permanently deletes its conversations and volumes.
+              </>
+            ) : (
+              <>
+                Remove {endpoint.label} and its saved credentials from this Ember?{' '}
+                {endpoint.ssh?.lifetime === 'ephemeral'
+                  ? `Its session-only SSH tunnel will close; conversations remain on ${endpoint.ssh.target}.`
+                  : `${endpoint.label} keeps running, and its conversations stay on that host.`}
+              </>
+            )}
+          </p>
+          {endpoint.ssh?.lifetime === 'service' ? (
+            <div className="space-y-1 rounded bg-muted/40 p-2">
+              <p className="text-muted-foreground">
+                To uninstall Tinder from {endpoint.ssh.target} yourself later, run:
+              </p>
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                <code className="min-w-0 flex-1 break-all">{sshUninstallCommandFor(endpoint)}</code>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    void copyText(sshUninstallCommandFor(endpoint)).then((ok) => {
+                      if (ok && mounted.current) setCopiedUninstallId(endpoint.id);
+                    });
+                  }}
+                >
+                  {copiedUninstallId === endpoint.id ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  {copiedUninstallId === endpoint.id ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {removeError ? <p role="alert" className="text-destructive">{removeError}</p> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {endpoint.container && canContainer ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={mutating}
+                  onClick={() => void performContainerRemove(endpoint, 'disconnect-only')}
+                >
+                  {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'disconnect-only'
+                    ? 'Disconnecting…'
+                    : 'Disconnect only'}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={mutating}
+                  onClick={() => void performContainerRemove(endpoint, 'remove-container')}
+                >
+                  {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'remove-container'
+                    ? 'Removing…'
+                    : 'Remove container (keep data)'}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="destructive"
+                  disabled={mutating}
+                  onClick={() => void performContainerRemove(endpoint, 'delete-all')}
+                >
+                  {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'delete-all'
+                    ? 'Deleting…'
+                    : 'Remove container & delete data'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="xs"
+                variant="destructive"
+                disabled={mutating}
+                onClick={() => void performRemove(endpoint)}
+              >
+                {removingInFlight?.id === endpoint.id ? 'Removing…' : 'Confirm remove'}
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={mutating}
+              onClick={() => { setRemoving(null); setRemoveError(''); }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>;
+  };
   return <div className="flex flex-col gap-4">
     {!onboarding && endpoints.some(e => e.id === BUILTIN_LOCAL_ENDPOINT_ID) ? <section aria-label="This computer" className="rounded-lg bg-muted/40 p-3">
       <h3 className="text-sm font-medium">This computer</h3>
@@ -373,27 +577,36 @@ export default function EndpointsSettings({
       </p>
     </section> : null}
     {!onboarding && canContainer ? (
-      <section aria-label="Containers" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 p-3">
-        <div>
-          <h3 className="text-sm font-medium">Containers</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Run an isolated local Kiln in a container with its own workspace and tools.
-          </p>
+      <section aria-label="Containers" className="flex flex-col gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-medium">Containers</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {containerComputers.length > 0
+                ? 'Start, stop, restart, update, or remove your local Kiln containers.'
+                : 'Run an isolated local Kiln in a container with its own workspace and tools.'}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              selectLocation('container');
+              if (connectionForm.current) {
+                connectionForm.current.open = true;
+                connectionForm.current.scrollIntoView?.({ block: 'nearest' });
+              }
+            }}
+          >
+            <Box className="size-3.5" aria-hidden="true" />
+            <span>Create a container</span>
+          </Button>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            selectLocation('container');
-            if (connectionForm.current) {
-              connectionForm.current.open = true;
-              connectionForm.current.scrollIntoView?.({ block: 'nearest' });
-            }
-          }}
-        >
-          <Box className="size-3.5" aria-hidden="true" />
-          <span>Create a container</span>
-        </Button>
+        {containerComputers.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {containerComputers.map(renderEndpointCard)}
+          </div>
+        ) : null}
       </section>
     ) : null}
     <details ref={connectionForm} open={onboarding && !otherComputers.length || undefined}>
@@ -456,190 +669,9 @@ export default function EndpointsSettings({
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </section>
     </details>
-    {otherComputers.length > 0 && <section aria-label="Computers" className="flex flex-col gap-2 border-t pt-3">
+    {nonContainerComputers.length > 0 && <section aria-label="Computers" className="flex flex-col gap-2 border-t pt-3">
       <h3 className="text-xs font-medium">Other computers</h3>
-      {otherComputers.map(endpoint => {
-        const instance = instances.find(i => i.id === endpoint.id);
-        const updateOlder = Boolean(endpoint.ssh && canSsh && instance && kilnUpdateState(instance) === 'older');
-        const containerUpdateOlder = Boolean(endpoint.container && canContainer && instance && kilnUpdateState(instance) === 'older');
-        const restarting = containerActionId === `${endpoint.id}:restart`;
-        const showStop = instance?.status === 'ready' || instance?.status === 'unsupported' || containerActionId === `${endpoint.id}:stop`;
-        return <div data-endpoint={endpoint.id} key={endpoint.id} className="rounded-lg border p-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{endpoint.label}</span><span className="text-muted-foreground">{({ ready: 'Connected', checking: 'Checking connection', unreachable: 'Not answering', unsupported: 'Needs a compatible Kiln' })[instance?.status ?? 'checking']}</span>
-          {onSelectRemote && (
-            <Button size="sm" disabled={saving || removingInFlight !== null} onClick={() => {
-              onSelectRemote(endpoint.id);
-              if (instance?.status !== 'ready') onRefreshInstances?.();
-            }}>{instance?.status === 'ready' ? 'Use' : 'Retry'} {endpoint.label}</Button>
-          )}
-          {desktop && <>
-            <Button size="xs" variant="ghost" disabled={testing !== null || mutating} onClick={() => void test(endpoint, endpoint.id)}>{testing === endpoint.id ? 'Testing…' : 'Test'}</Button>
-            {endpoint.container && canContainer ? (
-              <>
-                {instance?.status === 'unreachable' ? (
-                  <Button size="xs" variant="outline" aria-label={`Start ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'start')}>
-                    <Play className="size-3" aria-hidden="true" />
-                    {containerActionId === `${endpoint.id}:start` ? 'Starting…' : 'Start'}
-                  </Button>
-                ) : showStop ? (
-                  <Button size="xs" variant="ghost" aria-label={`Stop ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'stop')}>
-                    <Square className="size-3" aria-hidden="true" />
-                    {containerActionId === `${endpoint.id}:stop` ? 'Stopping…' : 'Stop'}
-                  </Button>
-                ) : null}
-                <Button size="xs" variant="ghost" aria-label={`Restart ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'restart')}>
-                  <RotateCw className={restarting ? 'size-3 animate-spin' : 'size-3'} aria-hidden="true" />
-                  {restarting ? 'Restarting…' : 'Restart'}
-                </Button>
-                {containerUpdateOlder ? (
-                  <Button size="xs" variant="outline" aria-label={`Update Kiln in ${endpoint.label}`} disabled={mutating} onClick={() => void runContainerAction(endpoint, 'update')}>
-                    <ArrowUpCircle className="size-3" aria-hidden="true" />
-                    {containerActionId === `${endpoint.id}:update` ? 'Updating container…' : 'Update Kiln'}
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-            {updateOlder ? (
-              <Button size="xs" variant="outline" disabled={mutating} onClick={() => void updateSshEndpoint(endpoint)}>
-                <ArrowUpCircle className="size-3" aria-hidden="true" />
-                {updatingSshId === endpoint.id ? 'Updating via SSH…' : 'Update via SSH'}
-              </Button>
-            ) : null}
-            <Button size="xs" variant="ghost" disabled={mutating} onClick={() => {
-              setRemoving(null);
-              setRemoveError('');
-              changeDraft(endpoint);
-              setEditing(endpoint.id);
-              setLocation('remote');
-              if (connectionForm.current) {
-                connectionForm.current.open = true;
-                connectionForm.current.scrollIntoView({ block: 'nearest' });
-              }
-            }}>Edit {endpoint.label}</Button>
-            {canRemoveEndpoint(endpoint) && (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={mutating}
-                onClick={() => {
-                  setRemoving(endpoint.id);
-                  setRemoveError('');
-                  if (editing === endpoint.id) {
-                    changeDraft(empty);
-                    setEditing(null);
-                  }
-                }}
-              >
-                <Trash2 />Remove {endpoint.label}
-              </Button>
-            )}
-          </>}
-        </div>
-        <p className="mt-1 break-all text-muted-foreground">
-          {endpoint.container
-            ? `${containerRuntimeLabel(endpoint.container.runtime)} (${endpoint.container.containerName} · ${endpoint.container.preset === 'minimal' ? 'Minimal' : 'Developer'} · ${endpoint.container.workspaceHostPath ? `${endpoint.container.workspaceHostPath}${endpoint.container.workspaceReadOnly ? ' (read-only)' : ''}` : 'Empty workspace'}) · ${endpoint.url}`
-            : endpoint.ssh
-              ? `via SSH (${endpoint.ssh.target} · ${endpoint.ssh.lifetime === 'ephemeral' ? 'This session only' : 'Background service'}) · ${endpoint.url}`
-              : endpoint.url}
-        </p>
-        {results[endpoint.id] && <p className="mt-2" role="status">{results[endpoint.id]}</p>}
-        {desktop && canRemoveEndpoint(endpoint) && removing === endpoint.id ? (
-          <div className="mt-2 space-y-2 border-t pt-2" role="group" aria-label={`Remove ${endpoint.label}`}>
-            <p className="text-muted-foreground">
-              {endpoint.container && canContainer ? (
-                <>
-                  Choose how to remove {endpoint.label} from Ember. Disconnect only leaves the container running. Remove container (keep data) stops and removes the container while keeping its data volume. Remove container &amp; delete data stops the container and permanently deletes its conversations and volumes.
-                </>
-              ) : (
-                <>
-                  Remove {endpoint.label} and its saved credentials from this Ember?{' '}
-                  {endpoint.ssh?.lifetime === 'ephemeral'
-                    ? `Its session-only SSH tunnel will close; conversations remain on ${endpoint.ssh.target}.`
-                    : `${endpoint.label} keeps running, and its conversations stay on that host.`}
-                </>
-              )}
-            </p>
-            {endpoint.ssh?.lifetime === 'service' ? (
-              <div className="space-y-1 rounded bg-muted/40 p-2">
-                <p className="text-muted-foreground">
-                  To uninstall Tinder from {endpoint.ssh.target} yourself later, run:
-                </p>
-                <div className="flex items-center gap-2 font-mono text-[11px]">
-                  <code className="min-w-0 flex-1 break-all">{sshUninstallCommandFor(endpoint)}</code>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      void copyText(sshUninstallCommandFor(endpoint)).then((ok) => {
-                        if (ok && mounted.current) setCopiedUninstallId(endpoint.id);
-                      });
-                    }}
-                  >
-                    {copiedUninstallId === endpoint.id ? <Check className="size-3" /> : <Copy className="size-3" />}
-                    {copiedUninstallId === endpoint.id ? 'Copied' : 'Copy'}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-            {removeError ? <p role="alert" className="text-destructive">{removeError}</p> : null}
-            <div className="flex flex-wrap items-center gap-2">
-              {endpoint.container && canContainer ? (
-                <>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={mutating}
-                    onClick={() => void performContainerRemove(endpoint, 'disconnect-only')}
-                  >
-                    {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'disconnect-only'
-                      ? 'Disconnecting…'
-                      : 'Disconnect only'}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={mutating}
-                    onClick={() => void performContainerRemove(endpoint, 'remove-container')}
-                  >
-                    {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'remove-container'
-                      ? 'Removing…'
-                      : 'Remove container (keep data)'}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="destructive"
-                    disabled={mutating}
-                    onClick={() => void performContainerRemove(endpoint, 'delete-all')}
-                  >
-                    {removingInFlight?.id === endpoint.id && removingInFlight.mode === 'delete-all'
-                      ? 'Deleting…'
-                      : 'Remove container & delete data'}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="destructive"
-                  disabled={mutating}
-                  onClick={() => void performRemove(endpoint)}
-                >
-                  {removingInFlight?.id === endpoint.id ? 'Removing…' : 'Confirm remove'}
-                </Button>
-              )}
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={mutating}
-                onClick={() => { setRemoving(null); setRemoveError(''); }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </div>;
-      })}
+      {nonContainerComputers.map(renderEndpointCard)}
     </section>}
     {!onboarding && desktop ? (
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
