@@ -87,6 +87,7 @@ describe('Container endpoint UI', () => {
       )
     );
 
+    expect(html).toContain('aria-label="Containers"');
     expect(html).toContain('Create a container');
     expect(html).toContain('Podman (ember-kiln-research · Developer · Empty workspace)');
     expect(html).toContain('aria-label="Stop Research Sandbox"');
@@ -196,6 +197,7 @@ describe('Container endpoint UI', () => {
         )
     );
 
+    expect(html).not.toContain('aria-label="Containers"');
     expect(html).not.toContain('Create a container');
     expect(html).not.toContain('aria-label="Stop Research Sandbox"');
     expect(html).not.toContain('Disconnect only');
@@ -603,6 +605,28 @@ describe('Container endpoint UI', () => {
       });
       expect(onChangeCalls).toBe(0);
       expect(refreshCalls).toBe(1);
+
+      // Clicking the top-level Containers "Create a container" button opens the form directly to container setup.
+      let topCreateBtn: DomEl | null = null;
+      let detailsEl: DomEl | null = null;
+      container.walk((el) => {
+        if (el.tagName === 'DETAILS' && !detailsEl) detailsEl = el;
+        if (el.tagName === 'SECTION' && el.getAttribute('aria-label') === 'Containers') {
+          el.walk((child) => {
+            if (child.tagName === 'BUTTON' && child.textContent.includes('Create a container')) {
+              topCreateBtn = child;
+            }
+          });
+        }
+      });
+      expect(topCreateBtn).not.toBeNull();
+      expect(detailsEl).not.toBeNull();
+      await React.act(async () => {
+        topCreateBtn!.click();
+        await Promise.resolve();
+      });
+      expect((detailsEl as unknown as { open?: boolean }).open).toBe(true);
+      expect(container.textContent).toContain('Create an isolated Kiln container');
     } finally {
       await React.act(async () => {
         root.unmount();

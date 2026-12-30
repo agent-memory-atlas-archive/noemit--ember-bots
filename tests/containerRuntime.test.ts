@@ -4,9 +4,11 @@ import {
   CONTAINER_ENTRYPOINT_SCRIPT,
   CONTAINER_IMAGE_REVISION,
   containerImageTag,
+  containerRunnerEnv,
   decodeProcessOutput,
   DEFAULT_CONTAINER_MEMORY_MB,
   DEFAULT_CONTAINER_SHM_SIZE,
+  defaultContainerRunner,
   ensureVolumeCommand,
   generateContainerfile,
   imageExistsCommand,
@@ -426,5 +428,47 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     const dockerRes = await probeSingleRuntime('docker', { platform: 'linux', arch: 'x64' }, false, dockerStopped);
     expect(dockerRes.installed).toBe(true);
     expect(dockerRes.running).toBe(false);
+  });
+
+  test('containerRunnerEnv augments minimal macOS GUI PATH with Homebrew and runtime locations without duplicating entries', () => {
+    const macEnv = containerRunnerEnv(
+      { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: '/Users/alice' },
+      'darwin',
+      '/Users/alice'
+    );
+    const macEntries = (macEnv.PATH ?? '').split(':');
+    // Preserves existing PATH entries first so user overrides win.
+    expect(macEntries.slice(0, 4)).toEqual(['/usr/bin', '/bin', '/usr/sbin', '/sbin']);
+    // Appends Homebrew, Apple container /usr/local/bin, Podman, Docker, OrbStack, Rancher Desktop.
+    expect(macEntries).toContain('/opt/homebrew/bin');
+    expect(macEntries).toContain('/usr/local/bin');
+    expect(macEntries).toContain('/opt/podman/bin');
+    expect(macEntries).toContain('/Applications/Docker.app/Contents/Resources/bin');
+    expect(macEntries).toContain('/Users/alice/.orbstack/bin');
+    expect(macEntries).toContain('/Users/alice/.rd/bin');
+    // No duplicate entries.
+    expect(new Set(macEntries).size).toBe(macEntries.length);
+
+    // Works even when PATH is absent.
+    const emptyMacEnv = containerRunnerEnv({}, 'darwin', '/Users/alice');
+    expect((emptyMacEnv.PATH ?? '').split(':')).toContain('/opt/homebrew/bin');
+
+    // Leaves Windows environment untouched.
+    const winBase = { Path: 'C:\\Windows\\System32' };
+    expect(containerRunnerEnv(winBase, 'win32', 'C:\\Users\\alice')).toBe(winBase);
+  });
+
+  test('defaultContainerRunner still resolves POSIX binaries when process.env.PATH is minimal', async () => {
+    if (process.platform === 'win32') return;
+    const prevPath = process.env.PATH;
+    try {
+      process.env.PATH = '';
+      const res = await defaultContainerRunner('sh', ['-c', 'printf ok'], { timeoutMs: 5_000 });
+      expect(res.code).toBe(0);
+      expect(res.stdout).toBe('ok');
+    } finally {
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+    }
   });
 });

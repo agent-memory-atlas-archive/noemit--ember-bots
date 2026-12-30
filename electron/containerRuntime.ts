@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import * as os from 'node:os';
+import * as path from 'node:path';
 import type {
   ContainerCredentialPassthrough,
   ContainerEndpointConfig,
@@ -116,14 +117,79 @@ export const decodeProcessOutput = (raw: Buffer | string | null | undefined, may
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
+/**
+ * Standard locations where container runtimes and their helper binaries live when a GUI app
+ * (especially on macOS launched from Finder, Spotlight, or the Dock) inherits only launchd's
+ * minimal PATH (`/usr/bin:/bin:/usr/sbin:/sbin`).
+ */
+export const extraContainerPathDirs = (
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir()
+): string[] => {
+  const home = homeDir.trim();
+  const homeDirs = (relatives: string[]): string[] =>
+    home ? relatives.map((rel) => path.posix.join(home, rel)) : [];
+
+  if (platform === 'darwin') {
+    return [
+      '/opt/homebrew/bin',
+      '/opt/homebrew/sbin',
+      '/usr/local/bin',
+      '/usr/local/sbin',
+      '/opt/podman/bin',
+      '/Applications/Docker.app/Contents/Resources/bin',
+      ...homeDirs(['.orbstack/bin', '.rd/bin', '.local/bin']),
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+    ];
+  }
+
+  if (platform === 'linux') {
+    return ['/usr/local/bin', '/usr/bin', '/bin', ...homeDirs(['.local/bin'])];
+  }
+
+  return [];
+};
+
+/**
+ * Build an environment for container CLI invocations that preserves existing PATH entries first
+ * and appends standard runtime install locations missing from GUI-launched app environments.
+ */
+export const containerRunnerEnv = (
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir()
+): NodeJS.ProcessEnv => {
+  const extraDirs = extraContainerPathDirs(platform, homeDir);
+  if (extraDirs.length === 0) return baseEnv;
+
+  const existing = (baseEnv.PATH ?? '')
+    .split(':')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const seen = new Set(existing);
+  const merged = [...existing];
+  for (const dir of extraDirs) {
+    if (!seen.has(dir)) {
+      seen.add(dir);
+      merged.push(dir);
+    }
+  }
+  return { ...baseEnv, PATH: merged.join(':') };
+};
+
 export const defaultContainerRunner: ContainerCommandRunner = (file, args, options = {}) =>
   new Promise((resolve) => {
     const maybeUtf16 = file.toLowerCase() === 'wsl.exe';
     const timeoutMs = options.timeoutMs ?? 60_000;
+    const env = containerRunnerEnv();
 
     if (options.input !== undefined || options.onLine !== undefined) {
       const child = spawn(file, args, {
         cwd: options.cwd,
+        env,
         stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -233,6 +299,7 @@ export const defaultContainerRunner: ContainerCommandRunner = (file, args, optio
       {
         timeout: timeoutMs,
         cwd: options.cwd,
+        env,
         maxBuffer: MAX_EXEC_OUTPUT_BYTES,
         encoding: 'buffer',
         windowsHide: true,

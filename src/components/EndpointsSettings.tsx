@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowUpCircle, Check, Copy, Play, RotateCw, Square, Terminal, Trash2 } from 'lucide-react';
+import { ArrowUpCircle, Box, Check, Copy, Play, RotateCw, Square, Terminal, Trash2 } from 'lucide-react';
 import InstanceAlignment from './InstanceAlignment';
 import EndpointForm from './EndpointForm';
 import SshEndpointSetup, { isRemoteServerSshHost } from './SshEndpointSetup';
@@ -372,6 +372,30 @@ export default function EndpointsSettings({
           : 'The local engine is not connected. Check its status below.'}
       </p>
     </section> : null}
+    {!onboarding && canContainer ? (
+      <section aria-label="Containers" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 p-3">
+        <div>
+          <h3 className="text-sm font-medium">Containers</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Run an isolated local Kiln in a container with its own workspace and tools.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            selectLocation('container');
+            if (connectionForm.current) {
+              connectionForm.current.open = true;
+              connectionForm.current.scrollIntoView?.({ block: 'nearest' });
+            }
+          }}
+        >
+          <Box className="size-3.5" aria-hidden="true" />
+          <span>Create a container</span>
+        </Button>
+      </section>
+    ) : null}
     <details ref={connectionForm} open={onboarding && !otherComputers.length || undefined}>
       <summary className={onboarding && !otherComputers.length ? 'hidden' : 'cursor-pointer rounded-md py-2 text-sm font-medium text-highlight'}>
         {editing ? 'Edit connection' : 'Connect another computer'}
