@@ -26,17 +26,36 @@ const envString = (name: string): string | undefined => {
   return value && value.trim() ? value.trim() : undefined;
 };
 
+const isExistingDirectory = (dir: string): boolean => {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 /**
  * The default folder root: `/workspace` (the container's mount, and the Linux convention) only on
- * Linux; elsewhere `$HOME/workspace`, else `$HOME`. The mere existence of a `/workspace` directory
- * is not enough — a Git Bash on Windows has one too, and it is not where the user's projects are.
+ * Linux; elsewhere `$HOME/workspace` (created automatically if absent), falling back to `$HOME`
+ * only if `$HOME/workspace` cannot be created or is not a directory.
  */
-const defaultWorkspace = (): string => {
-  if (process.platform === "linux" && existsSync("/workspace")) return "/workspace";
-  const home = homedir();
+export const resolveDefaultWorkspace = (
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir()
+): string => {
+  if (platform === "linux" && isExistingDirectory("/workspace")) return "/workspace";
   const homeWorkspace = join(home, "workspace");
-  return existsSync(homeWorkspace) ? homeWorkspace : home;
+  if (!existsSync(homeWorkspace)) {
+    try {
+      mkdirSync(homeWorkspace, { recursive: true });
+    } catch {
+      return home;
+    }
+  }
+  return isExistingDirectory(homeWorkspace) ? homeWorkspace : home;
 };
+
+const defaultWorkspace = (): string => resolveDefaultWorkspace();
 
 const defaultHome = (): string => {
   if (existsSync("/root/.pi")) return "/root/.pi";

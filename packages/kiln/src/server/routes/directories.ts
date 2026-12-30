@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
 import {
@@ -33,6 +34,38 @@ import { busyRefusal, summaryOf } from "../summary";
 import type { RouteContext } from "../types";
 
 const context = serverContext;
+
+const MACOS_TCC_HOME_FOLDERS = new Set([
+  "Applications",
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Library",
+  "Movies",
+  "Music",
+  "Pictures",
+  "Public",
+]);
+
+/**
+ * On macOS, calling `readdirSync` inside TCC-protected `$HOME` subdirectories (`Music`,
+ * `Pictures`, `Desktop`, `Documents`, etc.) triggers OS privacy prompts even when the user is
+ * only listing `$HOME` to look for another folder. Skip eager child-peeking for those entries.
+ */
+export const isMacOsProtectedFolder = (
+  targetDir: string,
+  childName: string,
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = homedir()
+): boolean => {
+  if (platform !== "darwin") return false;
+  if (!MACOS_TCC_HOME_FOLDERS.has(childName)) return false;
+  try {
+    return realpathSync(targetDir) === realpathSync(homeDir);
+  } catch {
+    return resolve(targetDir) === resolve(homeDir);
+  }
+};
 
 export const handleDirectoryRoutes = async (ctx: RouteContext): Promise<Response | null> => {
   const { request, url, path, runtime } = ctx;
@@ -145,7 +178,10 @@ export const handleDirectoryRoutes = async (ctx: RouteContext): Promise<Response
         .filter((entry) => allowedDirectoryEntry(target, entry))
         .map((entry) => {
           const child = join(target, entry.name);
-          return { name: entry.name, path: child, hasChildren: visible(child).length > 0 };
+          const hasChildren = isMacOsProtectedFolder(target, entry.name)
+            ? true
+            : visible(child).length > 0;
+          return { name: entry.name, path: child, hasChildren };
         })
         .sort((a, b) => a.name.localeCompare(b.name))
         .slice(0, 500);
