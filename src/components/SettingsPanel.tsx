@@ -1,5 +1,4 @@
 import DesktopUpdates from './DesktopUpdates';
-import ContextCompactionSettings from './ContextCompactionSettings';
 import type { ProjectUsage } from '../lib/projectUsage';
 import { AVATAR_SIZES, avatarPixels } from '../blob/size';
 import { effectiveInstanceDefaultModel, withInstanceDefaultModel } from '../lib/instanceDefaultModel';
@@ -762,6 +761,9 @@ export default function SettingsPanel({
     desktopUpdate.snapshot,
     instances,
   );
+  const instancesNeedAttention = instances.some(
+    (instance) => instance.status === 'unreachable' || instance.status === 'unsupported'
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -790,6 +792,12 @@ export default function SettingsPanel({
               {SETTINGS_SECTIONS.map(section => <TabsTrigger key={section.id} value={section.id}
                 className="min-h-11 flex-none justify-between whitespace-normal rounded-md px-3 py-2 text-left text-sm data-[state=active]:bg-muted data-[state=active]:shadow-none">
                 <span>{section.label}</span>
+                {section.id === 'instances' && instancesNeedAttention ? (
+                  <>
+                    <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                    <span className="sr-only">An instance needs attention</span>
+                  </>
+                ) : null}
                 {section.id === 'updates' && updatesNeedAttention ? (
                   <>
                     <span className="size-2 shrink-0 rounded-full bg-highlight" aria-hidden="true" />
@@ -826,44 +834,29 @@ export default function SettingsPanel({
               <ModelExperienceSettings />
             </TabsContent>
             <TabsContent value="instances" className="mt-0 flex flex-col gap-6">
-              <section className="space-y-3 border-b border-border/60 pb-6" aria-label="Connections">
+              <section className="space-y-3" aria-label="Connections">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Connections
+                    Your instances
                   </h3>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Each computer keeps its own conversations. To share this one, open Remote access.
+                    Each instance keeps its own conversations, defaults, and tools. Choose Configure on any instance to set its default model, folder, approvals, and compaction.
                   </p>
                 </div>
                 <EndpointsSettings
                   endpoints={settings.piEndpoints}
                   instances={instances}
+                  settings={settings}
+                  projectsByInstance={projectsByInstance}
+                  projectUsageByInstance={projectUsageByInstance}
+                  modelsByInstance={modelsByInstance}
+                  recentModelsByInstance={recentModelsByInstance}
                   onChange={onChange}
                   onRefreshInstances={onRefreshInstances}
                   onRefreshModels={onRefreshModels}
                   localHarnessEnabled={settings.localHarnessEnabled}
                   dismissedInstances={settings.dismissedInstances}
                   dismissedSshHosts={settings.dismissedSshHosts}
-                />
-              </section>
-              <section className="space-y-3 border-b border-border/60 pb-6" aria-label="Defaults for new conversations">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Defaults for new conversations
-                  </h3>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Choose a model, project folder, and approval mode for each computer. Existing chats keep their choices.
-                  </p>
-                </div>
-                <InstanceDefaultsSettings
-                  instances={instances}
-                  projectsByInstance={projectsByInstance}
-                  projectUsageByInstance={projectUsageByInstance}
-                  modelsByInstance={modelsByInstance}
-                  recentModelsByInstance={recentModelsByInstance}
-                  settings={settings}
-                  onChange={onChange}
-                  onRefreshModels={onRefreshModels}
                 />
               </section>
             </TabsContent>
@@ -1097,13 +1090,6 @@ export default function SettingsPanel({
                     </Toggle>
                   </div>
                 </div>
-              </section>
-              <section aria-label="Context and compaction" className="border-b border-border/60 pb-6">
-                <ContextCompactionSettings instances={instances} />
-              </section>
-              <section aria-label="Unread replies" className="text-xs text-muted-foreground">
-                <p className="font-medium text-foreground">Unread replies</p>
-                <p className="mt-1">Opening a chat, copying, or replying never marks a reply read. Use New unread messages to jump, then Mark as read when ready, or mute a chat from its menu.</p>
               </section>
             </TabsContent>
 

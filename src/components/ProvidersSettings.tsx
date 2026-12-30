@@ -31,6 +31,7 @@ import type { ModelList } from '../api';
 import type { HostProviderCandidate, InstanceDefaults, ModelRef, Instance, PiEndpoint } from '../types';
 import ProviderSignInDialog from '@/components/ProviderSignInDialog';
 import ProviderSharing from './ProviderSharing';
+import ProvidersOverview from './ProvidersOverview';
 import type { ModelRefreshOptions } from '@/lib/providerSharing';
 import CustomProviders from './CustomProviders';
 import OllamaSetup from './OllamaSetup';
@@ -130,8 +131,24 @@ export default function ProvidersSettings(props: Props) {
   const chosen = selection.initialEndpointId === initialEndpointId ? selection.id : initialEndpointId;
   const endpointId = endpoints.find(endpoint => endpoint.id === chosen)?.id ?? (chosen ? '' : defaultId);
   if (chosen && !endpointId) return <p role="status">That computer is no longer connected. Choose another computer in Settings.</p>;
-  return <HostProvidersSettings {...props} key={endpointId} endpointId={endpointId}
-    onEndpointChange={id => setSelection({ initialEndpointId, id })} />;
+  return (
+    <div className="flex flex-col gap-4">
+      {props.inventory && endpoints.length > 1 ? (
+        <ProvidersOverview
+          endpoints={endpoints}
+          instances={props.instances}
+          onProviderChange={props.onProviderChange}
+          onSelectEndpoint={(id) => setSelection({ initialEndpointId, id })}
+        />
+      ) : null}
+      <HostProvidersSettings
+        {...props}
+        key={endpointId}
+        endpointId={endpointId}
+        onEndpointChange={(id) => setSelection({ initialEndpointId, id })}
+      />
+    </div>
+  );
 }
 
 const sanitizeFailureDetail = (error: unknown): string | undefined => {
@@ -702,6 +719,15 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
   return (
     <div className="flex flex-col gap-3" data-provider-list="">
       <div className="flex flex-wrap items-center gap-2">
+        {inventory ? (
+          <Button
+            size="sm"
+            disabled={loading || !providers}
+            onClick={() => { focusChosenCredential.current = false; setQuery(''); setAdding(true); }}
+          >
+            Add new provider
+          </Button>
+        ) : null}
         {!onboarding && endpoints.length > 1 ? <>
         <span className="text-xs text-muted-foreground">Providers on</span>
         <Select value={endpointId} onValueChange={onEndpointChange}>
@@ -856,9 +882,8 @@ function HostProvidersSettings({ inventory = false, onboarding = false, hasExter
         <p className="text-[12px] text-muted-foreground">{endpoints.find(endpoint => endpoint.id === endpointId)?.label ?? 'This Kiln'} reported no providers. Use Refresh providers above, or check its connection in Computers.</p>
       ) : null}
 
-      {inventory ? <div className="flex items-center justify-between gap-3 border-t pt-5">
+      {inventory ? <div className="flex items-center justify-between gap-3 border-t pt-4">
         <div><h3 className="text-base font-semibold">Your providers</h3><p className="mt-1 text-xs text-muted-foreground">{providers?.filter(provider => provider.credential || provider.envVar).length ?? 0} configured</p></div>
-        <Button disabled={loading || !providers} onClick={() => { focusChosenCredential.current = false; setQuery(''); setAdding(true); }}>Add provider</Button>
       </div> : null}
       {inventory && providers && !providers.some(provider => provider.credential || provider.envVar) ? <p className="rounded-lg border p-5 text-sm text-muted-foreground">No provider credentials configured on {endpoints.find(endpoint => endpoint.id === endpointId)?.label ?? 'this computer'} yet. Choose Add provider to connect one.</p> : null}
       {(() => {

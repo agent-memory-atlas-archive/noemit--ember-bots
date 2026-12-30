@@ -4,7 +4,6 @@ import type { ModelRefreshOptions } from '../lib/providerSharing';
 import type { ProjectUsage } from '../lib/projectUsage';
 import type { EmberSettings, EmberSettingsPatch, Instance, Project } from '../types';
 import EndpointsSettings from './EndpointsSettings';
-import { InstanceDefaultsSettings } from './SettingsPanel';
 
 type Props = {
   settings: EmberSettings;
@@ -42,45 +41,29 @@ export default function InstancesView({
           </p>
         </header>
 
-        <section className="space-y-3 border-b border-border/60 pb-6" aria-label="Connections">
+        <section className="space-y-3 pb-6" aria-label="Connections">
           <div>
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Your instances
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Each instance keeps its own conversations, files, and tools.
+              Each instance keeps its own conversations, files, defaults, and tools. Choose Configure on any instance to set its default model, workspace, approvals, and compaction.
             </p>
           </div>
           <EndpointsSettings
             endpoints={settings.piEndpoints}
             instances={instances}
+            settings={settings}
+            projectsByInstance={projectsByInstance}
+            projectUsageByInstance={projectUsageByInstance}
+            modelsByInstance={modelsByInstance}
+            recentModelsByInstance={recentModelsByInstance}
             onChange={onChange}
             onRefreshInstances={onRefreshInstances}
             onRefreshModels={onRefreshModels}
             localHarnessEnabled={settings.localHarnessEnabled}
             dismissedInstances={settings.dismissedInstances}
             dismissedSshHosts={settings.dismissedSshHosts}
-          />
-        </section>
-
-        <section className="space-y-3 pb-6" aria-label="Defaults for new conversations">
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Defaults for new conversations
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Choose a model, project folder, and approval mode for each instance. Existing chats keep their choices.
-            </p>
-          </div>
-          <InstanceDefaultsSettings
-            instances={instances}
-            projectsByInstance={projectsByInstance}
-            projectUsageByInstance={projectUsageByInstance}
-            modelsByInstance={modelsByInstance}
-            recentModelsByInstance={recentModelsByInstance}
-            settings={settings}
-            onChange={onChange}
-            onRefreshModels={onRefreshModels}
           />
         </section>
       </div>

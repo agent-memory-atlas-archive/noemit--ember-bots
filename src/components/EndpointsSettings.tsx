@@ -1,9 +1,12 @@
 import * as React from 'react';
-import { ArrowUpCircle, Box, Check, Copy, Play, RotateCw, Square, Terminal, Trash2 } from 'lucide-react';
+import { ArrowUpCircle, Box, Check, Copy, Play, RotateCw, SlidersHorizontal, Square, Terminal, Trash2 } from 'lucide-react';
 import InstanceAlignment from './InstanceAlignment';
+import InstanceInlineConfig, { summarizeInstanceDefaults } from './InstanceInlineConfig';
 import EndpointForm from './EndpointForm';
 import SshEndpointSetup, { isRemoteServerSshHost } from './SshEndpointSetup';
 import ContainerEndpointSetup from './ContainerEndpointSetup';
+import type { ModelList } from '../api';
+import type { ProjectUsage } from '../lib/projectUsage';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/clipboard';
 import { endpointError, endpointTestCopy, removeEndpoint, upsertEndpoint, type EndpointDraft } from '@/lib/endpoints';
@@ -13,9 +16,11 @@ import type { ModelRefreshOptions } from '@/lib/providerSharing';
 import type {
   ContainerActionKind,
   ContainerRuntimeKind,
+  EmberSettings,
   EmberSettingsPatch,
   Instance,
   PiEndpoint,
+  Project,
   RemoveContainerMode,
 } from '../types';
 
@@ -30,6 +35,12 @@ export type EndpointsSettingsProps = {
   localHarnessEnabled?: boolean;
   dismissedInstances?: readonly string[];
   dismissedSshHosts?: readonly string[];
+  /** Optional settings + catalogs to enable inline per-instance defaults & compaction configuration. */
+  settings?: EmberSettings;
+  projectsByInstance?: Record<string, Project[]>;
+  projectUsageByInstance?: Record<string, ProjectUsage[]>;
+  modelsByInstance?: Record<string, ModelList>;
+  recentModelsByInstance?: Record<string, string[]>;
 };
 const empty: EndpointDraft = { label: '', url: '', token: '' };
 
@@ -107,8 +118,14 @@ export default function EndpointsSettings({
   localHarnessEnabled = true,
   dismissedInstances = [],
   dismissedSshHosts = [],
+  settings,
+  projectsByInstance,
+  projectUsageByInstance,
+  modelsByInstance,
+  recentModelsByInstance,
 }: EndpointsSettingsProps) {
   const onboarding = Boolean(onSelectRemote);
+  const [configuringId, setConfiguringId] = React.useState<string | null>(null);
   const [location, setLocation] = React.useState<'local' | 'remote' | 'ssh' | 'container'>(() => onboarding ? 'remote' : initialEndpointLocation(endpoints));
   const [discoveredSshCount, setDiscoveredSshCount] = React.useState(0);
   const userPickedLocation = React.useRef(false);
@@ -432,6 +449,17 @@ export default function EndpointsSettings({
               {updatingSshId === endpoint.id ? 'Updating via SSH…' : 'Update via SSH'}
             </Button>
           ) : null}
+          {!onboarding && settings && instance ? (
+            <Button
+              size="xs"
+              variant={configuringId === endpoint.id ? 'secondary' : 'outline'}
+              aria-expanded={configuringId === endpoint.id}
+              onClick={() => setConfiguringId((prev) => (prev === endpoint.id ? null : endpoint.id))}
+            >
+              <SlidersHorizontal className="size-3" aria-hidden="true" />
+              {configuringId === endpoint.id ? 'Done' : 'Configure'}
+            </Button>
+          ) : null}
           <Button size="xs" variant="ghost" disabled={mutating} onClick={() => {
             setRemoving(null);
             setRemoveError('');
@@ -469,6 +497,24 @@ export default function EndpointsSettings({
             ? `via SSH (${endpoint.ssh.target} · ${endpoint.ssh.lifetime === 'ephemeral' ? 'This session only' : 'Background service'}) · ${endpoint.url}`
             : endpoint.url}
       </p>
+      {!onboarding && settings && instance ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {summarizeInstanceDefaults(settings.instanceDefaults[instance.id], modelsByInstance?.[instance.id])}
+        </p>
+      ) : null}
+      {!onboarding && settings && instance && configuringId === endpoint.id ? (
+        <InstanceInlineConfig
+          instance={instance}
+          instances={instances}
+          settings={settings}
+          projects={projectsByInstance?.[instance.id] ?? []}
+          projectUsage={projectUsageByInstance?.[instance.id]}
+          models={modelsByInstance?.[instance.id]}
+          recentModels={recentModelsByInstance?.[instance.id] ?? []}
+          onChange={onChange}
+          onRefreshModels={onRefreshModels}
+        />
+      ) : null}
       {results[endpoint.id] && <p className="mt-2" role="status">{results[endpoint.id]}</p>}
       {desktop && canRemoveEndpoint(endpoint) && removing === endpoint.id ? (
         <div className="mt-2 space-y-2 border-t pt-2" role="group" aria-label={`Remove ${endpoint.label}`}>
@@ -568,14 +614,62 @@ export default function EndpointsSettings({
     </div>;
   };
   return <div className="flex flex-col gap-4">
-    {!onboarding && endpoints.some(e => e.id === BUILTIN_LOCAL_ENDPOINT_ID) ? <section aria-label="This computer" className="rounded-lg bg-muted/40 p-3">
-      <h3 className="text-sm font-medium">This computer</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
-        {instances.some(i => i.id === BUILTIN_LOCAL_ENDPOINT_ID && i.status === 'ready')
-          ? 'Running locally · Connected'
-          : 'The local engine is not connected. Check its status below.'}
-      </p>
-    </section> : null}
+    {!onboarding && endpoints.some(e => e.id === BUILTIN_LOCAL_ENDPOINT_ID) ? (() => {
+      const localInstance = instances.find(i => i.id === BUILTIN_LOCAL_ENDPOINT_ID);
+      return (
+        <section aria-label="This computer" className="rounded-lg border border-border/70 bg-muted/30 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-medium">This computer</h3>
+                <span className={
+                  localInstance?.status === 'ready'
+                    ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300'
+                    : 'rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300'
+                }>
+                  {localInstance?.status === 'ready' ? 'Running locally' : 'Not connected'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {settings && localInstance
+                  ? summarizeInstanceDefaults(settings.instanceDefaults[localInstance.id], modelsByInstance?.[localInstance.id])
+                  : localInstance?.status === 'ready'
+                    ? 'Running locally · Connected'
+                    : 'The local engine is not connected. Check its status below.'}
+              </p>
+            </div>
+            {settings && localInstance ? (
+              <Button
+                size="xs"
+                variant={configuringId === BUILTIN_LOCAL_ENDPOINT_ID ? 'secondary' : 'outline'}
+                aria-expanded={configuringId === BUILTIN_LOCAL_ENDPOINT_ID}
+                onClick={() =>
+                  setConfiguringId((prev) =>
+                    prev === BUILTIN_LOCAL_ENDPOINT_ID ? null : BUILTIN_LOCAL_ENDPOINT_ID
+                  )
+                }
+              >
+                <SlidersHorizontal className="size-3" aria-hidden="true" />
+                {configuringId === BUILTIN_LOCAL_ENDPOINT_ID ? 'Done' : 'Configure'}
+              </Button>
+            ) : null}
+          </div>
+          {settings && localInstance && configuringId === BUILTIN_LOCAL_ENDPOINT_ID ? (
+            <InstanceInlineConfig
+              instance={localInstance}
+              instances={instances}
+              settings={settings}
+              projects={projectsByInstance?.[localInstance.id] ?? []}
+              projectUsage={projectUsageByInstance?.[localInstance.id]}
+              models={modelsByInstance?.[localInstance.id]}
+              recentModels={recentModelsByInstance?.[localInstance.id] ?? []}
+              onChange={onChange}
+              onRefreshModels={onRefreshModels}
+            />
+          ) : null}
+        </section>
+      );
+    })() : null}
     {!onboarding && canContainer ? (
       <section aria-label="Containers" className="flex flex-col gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
