@@ -400,6 +400,21 @@ describe('containerRuntime cross-platform best practices & command safety', () =
     expect(appleRes.running).toBe(false);
     expect(appleRes.canStart).toBe(true);
 
+    const appleMissing: ContainerCommandRunner = async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'not found',
+      errorCode: 'ENOENT',
+    });
+    const appleMissingRes = await probeSingleRuntime(
+      'apple-container',
+      { platform: 'darwin', arch: 'arm64', darwinMajor: 25 },
+      true,
+      appleMissing
+    );
+    expect(appleMissingRes.installed).toBe(false);
+    expect(appleMissingRes.canInstall).toBe(true);
+
     const podmanRootful: ContainerCommandRunner = async (file, args) => {
       if (file === 'podman' && args[0] === '--version') return { code: 0, stdout: 'podman 5.4.0\n', stderr: '' };
       if (file === 'podman' && args[0] === 'info') return { code: 0, stdout: 'false\n', stderr: '' };

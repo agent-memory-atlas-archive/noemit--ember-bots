@@ -156,6 +156,7 @@ export type RuntimeProbeEntry = {
   installed: boolean;
   running: boolean;
   canStart: boolean;
+  canInstall?: boolean;
   version?: string;
   detail: string;
   installCommand?: string;
@@ -1283,6 +1284,7 @@ export type EmberBridge = {
   /** Desktop-only local container provisioning & lifecycle (never exposed on remote browser bridges). */
   probeContainerRuntimes?(): Promise<ContainerProbeResult>;
   startContainerRuntime?(runtime: ContainerRuntimeKind): Promise<{ ok: boolean; message: string }>;
+  installContainerRuntime?(runtime: ContainerRuntimeKind): Promise<{ ok: boolean; message: string }>;
   pickContainerFolder?(): Promise<string | null>;
   createContainerKiln?(request: CreateContainerRequest): Promise<CreateContainerResult>;
   onContainerProgress?(listener: (event: ContainerProgressEvent) => void): () => void;

@@ -2950,6 +2950,10 @@ export const bridge: EmberBridge = {
     availableCredentials: { providers: true, gitIdentity: true, ghToken: false },
   }),
   startContainerRuntime: async () => ({ ok: true, message: 'Container runtime started.' }),
+  installContainerRuntime: async () => ({
+    ok: true,
+    message: 'Apple container installer opened. Finish the macOS installer, then choose Check again.',
+  }),
   pickContainerFolder: async () => '/workspace/sandbox',
   createContainerKiln: async (request) => {
     const label = typeof request.label === 'string' ? request.label.trim() : '';

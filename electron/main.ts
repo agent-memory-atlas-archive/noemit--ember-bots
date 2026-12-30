@@ -1691,6 +1691,7 @@ const devLinuxBinaryArch =
 const containerManager = new ContainerManager({
   emberHome,
   appVersion: app.getVersion(),
+  openPath: (filePath) => shell.openPath(filePath),
   bundledLinuxBinaryPath:
     process.platform === 'linux'
       ? path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'build', 'harness'), 'kiln')
@@ -1712,6 +1713,18 @@ ipcMain.handle('ember:containers:start-runtime', (event, runtime: unknown) => {
     return { ok: false, message: 'Choose a supported container runtime.' };
   }
   return containerManager.startRuntime(runtime);
+});
+
+ipcMain.handle('ember:containers:install-runtime', (event, runtime: unknown) => {
+  assertTrustedSender(event);
+  if (!isContainerRuntimeKind(runtime)) {
+    return { ok: false, message: 'Choose a supported container runtime.' };
+  }
+  return containerManager.installRuntime(runtime, (progress) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('ember:containers:progress', progress);
+    }
+  });
 });
 
 ipcMain.handle('ember:containers:pick-folder', async (event): Promise<string | null> => {

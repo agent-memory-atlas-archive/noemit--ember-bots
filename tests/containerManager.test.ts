@@ -653,4 +653,129 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
       'Ember Bots copied your Git name & email to your container to help you get set up faster.'
     );
   });
+
+  test('installRuntime downloads verified signed Apple container .pkg on macOS, caches it, opens it, and rejects tampering or non-GitHub hosts', async () => {
+    const tmpHome = mkTmpDir();
+    const pkgBytes = new Uint8Array([0x78, 0x61, 0x72, 0x21, 0x10, 0x20, 0x30]);
+    const pkgSha = createHash('sha256').update(pkgBytes).digest('hex');
+
+    let pkgDownloads = 0;
+    const openedPaths: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      if (url === 'https://api.github.com/repos/apple/container/releases/latest') {
+        return new Response(
+          JSON.stringify({
+            tag_name: '1.8.0',
+            assets: [
+              {
+                name: 'container-installer-unsigned.pkg',
+                browser_download_url: 'https://github.com/apple/container/releases/download/1.8.0/container-installer-unsigned.pkg',
+                digest: `sha256:${pkgSha}`,
+              },
+              {
+                name: 'container-1.8.0-installer-signed.pkg',
+                browser_download_url: 'https://github.com/apple/container/releases/download/1.8.0/container-1.8.0-installer-signed.pkg',
+                digest: `sha256:${pkgSha}`,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === 'https://github.com/apple/container/releases/download/1.8.0/container-1.8.0-installer-signed.pkg') {
+        pkgDownloads += 1;
+        return new Response(pkgBytes, { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const manager = new ContainerManager({
+      emberHome: tmpHome,
+      appVersion: '1.30.0',
+      host: { platform: 'darwin', arch: 'arm64', darwinMajor: 25 },
+      fetchImpl,
+      openPath: async (filePath) => {
+        openedPaths.push(filePath);
+        return '';
+      },
+    });
+
+    const first = await manager.installRuntime('apple-container');
+    expect(first.ok).toBe(true);
+    expect(first.message).toContain('Apple container');
+    expect(first.message).toContain('Check again');
+    expect(pkgDownloads).toBe(1);
+    expect(openedPaths.length).toBe(1);
+    expect(openedPaths[0]!.endsWith('container-1.8.0-installer-signed.pkg')).toBe(true);
+
+    // Second invocation reuses verified cached .pkg without re-downloading.
+    const second = await manager.installRuntime('apple-container');
+    expect(second.ok).toBe(true);
+    expect(pkgDownloads).toBe(1);
+    expect(openedPaths.length).toBe(2);
+
+    // Non-Apple runtime returns clear guidance instead of downloading.
+    const podmanRes = await manager.installRuntime('podman');
+    expect(podmanRes.ok).toBe(false);
+    expect(podmanRes.message).toContain('Podman');
+
+    // Tampered checksum is refused before opening.
+    const badShaManager = new ContainerManager({
+      emberHome: mkTmpDir(),
+      appVersion: '1.30.0',
+      host: { platform: 'darwin', arch: 'arm64', darwinMajor: 25 },
+      fetchImpl: (async (url: string) => {
+        if (url.endsWith('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: '1.8.0',
+              assets: [
+                {
+                  name: 'container-1.8.0-installer-signed.pkg',
+                  browser_download_url: 'https://github.com/apple/container/releases/download/1.8.0/container-1.8.0-installer-signed.pkg',
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(pkgBytes, { status: 200 });
+      }) as unknown as typeof fetch,
+      openPath: async () => {
+        throw new Error('must not open tampered pkg');
+      },
+    });
+    const badShaRes = await badShaManager.installRuntime('apple-container');
+    expect(badShaRes.ok).toBe(false);
+    expect(badShaRes.message).toContain('Checksum verification failed');
+    expect(badShaRes.message).not.toMatch(/HTTP|undefined|null|stack|!/);
+
+    // Non-GitHub asset URL is refused.
+    const evilHostManager = new ContainerManager({
+      emberHome: mkTmpDir(),
+      appVersion: '1.30.0',
+      host: { platform: 'darwin', arch: 'arm64', darwinMajor: 25 },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            tag_name: '1.8.0',
+            assets: [
+              {
+                name: 'container-1.8.0-installer-signed.pkg',
+                browser_download_url: 'https://evil.example/container-1.8.0-installer-signed.pkg',
+                digest: `sha256:${pkgSha}`,
+              },
+            ],
+          }),
+          { status: 200 }
+        )) as unknown as typeof fetch,
+      openPath: async () => {
+        throw new Error('must not open untrusted host pkg');
+      },
+    });
+    const evilHostRes = await evilHostManager.installRuntime('apple-container');
+    expect(evilHostRes.ok).toBe(false);
+    expect(evilHostRes.message).toContain('outside GitHub');
+  });
 });

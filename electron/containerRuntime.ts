@@ -26,6 +26,7 @@ export type RuntimeProbeEntry = {
   installed: boolean;
   running: boolean;
   canStart: boolean;
+  canInstall?: boolean;
   rootless?: boolean;
   version?: string;
   detail: string;
@@ -507,6 +508,7 @@ export const probeSingleRuntime = async (
         installed: false,
         running: false,
         canStart: false,
+        canInstall: platform === 'macos',
         detail: 'Apple’s lightweight native macOS container runtime is not installed yet.',
         installCommand,
       };

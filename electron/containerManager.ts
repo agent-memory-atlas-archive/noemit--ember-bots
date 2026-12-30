@@ -118,6 +118,10 @@ export type ContainerManagerOptions = {
   /** Architecture of `devLinuxBinaryPath`; inferred from filename (`arm64` vs `x64`) when omitted. */
   devLinuxBinaryArch?: 'arm64' | 'x64';
   releaseBaseUrl?: string;
+  /** Override for Apple container GitHub release metadata endpoint (tests only). */
+  appleContainerReleaseUrl?: string;
+  /** Open a downloaded installer file with the OS handler (Electron `shell.openPath` returns `''` on success). */
+  openPath?: (filePath: string) => Promise<string>;
   host?: HostEnvironmentInfo;
   runner?: ContainerCommandRunner;
   fetchImpl?: typeof fetch;
@@ -129,7 +133,11 @@ export type ContainerManagerOptions = {
 
 const MAX_MANIFEST_BYTES = 1 * 1024 * 1024;
 const MAX_BINARY_DOWNLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_INSTALLER_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const APPLE_CONTAINER_LATEST_RELEASE_URL = 'https://api.github.com/repos/apple/container/releases/latest';
+const APPLE_CONTAINER_SIGNED_PKG_RE = /^container-[a-z0-9._-]+-installer-signed\.pkg$/i;
+const SHA256_DIGEST_RE = /^sha256:([a-f0-9]{64})$/i;
 
 const allocateLoopbackPort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -422,6 +430,7 @@ export class ContainerManager {
   private readonly host: HostEnvironmentInfo;
   private readonly runner: ContainerCommandRunner;
   private readonly fetchImpl: typeof fetch;
+  private readonly openPath?: (filePath: string) => Promise<string>;
   private readonly allocatePort: () => Promise<number>;
   private readonly probeHealth: (url: string, token: string) => Promise<{ ok: boolean; version?: string }>;
 
@@ -430,6 +439,7 @@ export class ContainerManager {
     this.host = opts.host ?? detectHostEnvironment();
     this.runner = opts.runner ?? defaultContainerRunner;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.openPath = opts.openPath;
     this.allocatePort = opts.allocatePort ?? allocateLoopbackPort;
     this.probeHealth = opts.probeHealth ?? ((url, token) => defaultProbeHealth(url, token, this.fetchImpl));
   }
@@ -524,6 +534,171 @@ export class ContainerManager {
       };
     }
     return { ok: true, message: `${runtimeLabel(runtime)} is now running.` };
+  }
+
+  async installRuntime(
+    runtime: ContainerRuntimeKind,
+    onProgress?: (event: ContainerProgressEvent) => void
+  ): Promise<{ ok: boolean; message: string }> {
+    if (runtime !== 'apple-container' || this.host.platform !== 'darwin') {
+      return {
+        ok: false,
+        message: `One-click install is only available for Apple container on macOS. Copy the install command shown on screen to install ${runtimeLabel(runtime)}.`,
+      };
+    }
+    if (!this.openPath) {
+      return {
+        ok: false,
+        message: 'Ember cannot open the macOS installer from this environment. Copy the Homebrew command below to install Apple container.',
+      };
+    }
+
+    const releaseApiUrl = validateReleaseBaseUrl(
+      this.opts.appleContainerReleaseUrl ?? APPLE_CONTAINER_LATEST_RELEASE_URL
+    );
+
+    let tag: string;
+    let assetName: string;
+    let assetUrl: string;
+    let expectedSha: string;
+
+    try {
+      onProgress?.({ step: 'Checking latest Apple container release on GitHub…', kind: 'step' });
+      const res = await this.fetchImpl(releaseApiUrl, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          message: 'GitHub did not return the latest Apple container release. Try again, or copy the Homebrew command below.',
+        };
+      }
+      const bytes = await readBoundedBytes(res, MAX_MANIFEST_BYTES, 'Apple container release metadata');
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+        tag_name?: unknown;
+        assets?: Array<{
+          name?: unknown;
+          browser_download_url?: unknown;
+          digest?: unknown;
+        }>;
+      };
+      tag = typeof parsed.tag_name === 'string' ? parsed.tag_name.trim() : '';
+      const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
+      const signedPkg = assets.find(
+        (asset) => typeof asset.name === 'string' && APPLE_CONTAINER_SIGNED_PKG_RE.test(asset.name)
+      );
+      if (!signedPkg || typeof signedPkg.name !== 'string' || typeof signedPkg.browser_download_url !== 'string') {
+        return {
+          ok: false,
+          message: 'GitHub did not list a signed Apple container macOS installer for the latest release. Copy the Homebrew command below instead.',
+        };
+      }
+      const digestMatch = typeof signedPkg.digest === 'string' ? SHA256_DIGEST_RE.exec(signedPkg.digest.trim()) : null;
+      if (!digestMatch) {
+        return {
+          ok: false,
+          message: 'GitHub did not provide a SHA-256 checksum for the Apple container installer, so Ember did not download it. Copy the Homebrew command below instead.',
+        };
+      }
+      const validatedDownloadUrl = validateReleaseBaseUrl(signedPkg.browser_download_url);
+      const parsedDownload = new URL(validatedDownloadUrl);
+      const host = parsedDownload.hostname.toLowerCase();
+      const allowedHost =
+        LOOPBACK_HOSTS.has(host) || host === 'github.com' || host.endsWith('.githubusercontent.com');
+      if (!allowedHost) {
+        return {
+          ok: false,
+          message: 'The Apple container installer link pointed outside GitHub, so Ember refused to download it. Copy the Homebrew command below instead.',
+        };
+      }
+
+      assetName = signedPkg.name;
+      assetUrl = validatedDownloadUrl;
+      expectedSha = digestMatch[1]!.toLowerCase();
+    } catch {
+      return {
+        ok: false,
+        message: 'Ember could not reach GitHub to check for the Apple container installer. Check your internet connection and try again, or copy the Homebrew command below.',
+      };
+    }
+
+    const cacheDir = this.binaryCacheDir();
+    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const pkgPath = path.join(cacheDir, assetName);
+
+    let useCached = false;
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const existingSha = createHash('sha256').update(fs.readFileSync(pkgPath)).digest('hex');
+        if (existingSha === expectedSha) {
+          useCached = true;
+          onProgress?.({
+            step: `Reusing verified Apple container${tag ? ` ${tag}` : ''} installer.`,
+            kind: 'step',
+          });
+        }
+      } catch {
+        // Re-download below.
+      }
+    }
+
+    if (!useCached) {
+      const tmpPath = `${pkgPath}.tmp-${randomBytes(6).toString('hex')}`;
+      try {
+        onProgress?.({
+          step: `Downloading Apple container${tag ? ` ${tag}` : ''} installer from GitHub…`,
+          kind: 'step',
+        });
+        const downloadRes = await this.fetchImpl(assetUrl, {
+          signal: AbortSignal.timeout(5 * 60_000),
+        });
+        if (!downloadRes.ok) {
+          return {
+            ok: false,
+            message: 'GitHub did not serve the Apple container installer. Try again, or copy the Homebrew command below.',
+          };
+        }
+        const pkgBytes = await readBoundedBytes(downloadRes, MAX_INSTALLER_DOWNLOAD_BYTES, 'Apple container installer');
+        onProgress?.({ step: 'Verifying Apple container installer checksum…', kind: 'step' });
+        const actualSha = createHash('sha256').update(pkgBytes).digest('hex');
+        if (actualSha !== expectedSha) {
+          return {
+            ok: false,
+            message: 'Checksum verification failed for the Apple container installer, so Ember refused to open it. Try again or copy the Homebrew command below.',
+          };
+        }
+        fs.writeFileSync(tmpPath, pkgBytes, { mode: 0o600 });
+        fs.renameSync(tmpPath, pkgPath);
+      } catch {
+        fs.rmSync(tmpPath, { force: true });
+        return {
+          ok: false,
+          message: 'Ember could not finish downloading the Apple container installer from GitHub. Check your internet connection and try again, or copy the Homebrew command below.',
+        };
+      }
+    }
+
+    onProgress?.({ step: 'Opening macOS Installer for Apple container…', kind: 'step' });
+    try {
+      const openError = await this.openPath(pkgPath);
+      if (openError) {
+        return {
+          ok: false,
+          message: 'macOS Installer could not open the Apple container package. Try again, or copy the Homebrew command below.',
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        message: 'macOS Installer could not open the Apple container package. Try again, or copy the Homebrew command below.',
+      };
+    }
+
+    return {
+      ok: true,
+      message: 'Apple container installer opened. Finish the macOS installer, then choose Check again.',
+    };
   }
 
   private async ensureLinuxKilnBinary(

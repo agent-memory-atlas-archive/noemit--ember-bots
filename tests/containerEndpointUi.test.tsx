@@ -627,6 +627,57 @@ describe('Container endpoint UI', () => {
       });
       expect((detailsEl as unknown as { open?: boolean }).open).toBe(true);
       expect(container.textContent).toContain('Create an isolated Kiln container');
+
+      // When Apple container is missing on macOS with canInstall, Install button appears and invokes installContainerRuntime.
+      const installCalls: string[] = [];
+      (scope.window as { ember: Record<string, unknown> }).ember.installContainerRuntime = async (rt: string) => {
+        installCalls.push(rt);
+        return {
+          ok: true,
+          message: 'Apple container installer opened. Finish the macOS installer, then choose Check again.',
+        };
+      };
+      const missingAppleProbe: ContainerProbeResult = {
+        platform: 'macos',
+        arch: 'arm64',
+        recommendedRuntime: 'apple-container',
+        readyRuntime: null,
+        startableRuntime: null,
+        runtimes: [
+          {
+            runtime: 'apple-container',
+            label: 'Apple container',
+            recommended: true,
+            installed: false,
+            running: false,
+            canStart: false,
+            canInstall: true,
+            detail: 'Apple’s lightweight native macOS container runtime is not installed yet.',
+            installCommand: 'brew install container && container system start',
+          },
+        ],
+        availableCredentials: { providers: true, gitIdentity: true, ghToken: false },
+      };
+      await React.act(async () => {
+        root.render(
+          React.createElement(ContainerEndpointSetup, {
+            initialProbe: missingAppleProbe,
+            simple: true,
+            onCreated: () => {},
+          })
+        );
+      });
+      let installBtn: DomEl | null = null;
+      container.walk((el) => {
+        if (el.tagName === 'BUTTON' && el.textContent.includes('Install Apple container')) installBtn = el;
+      });
+      expect(installBtn).not.toBeNull();
+      await React.act(async () => {
+        installBtn!.click();
+        await Promise.resolve();
+      });
+      expect(installCalls).toEqual(['apple-container']);
+      expect(container.textContent).toContain('Apple container installer opened.');
     } finally {
       await React.act(async () => {
         root.unmount();

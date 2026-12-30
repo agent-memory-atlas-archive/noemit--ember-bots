@@ -3,6 +3,7 @@ import {
   Box,
   Check,
   Copy,
+  Download,
   FolderOpen,
   KeyRound,
   Loader2,
@@ -56,6 +57,7 @@ export default function ContainerEndpointSetup({
   const [probe, setProbe] = React.useState<ContainerProbeResult | null>(initialProbe);
   const [probeError, setProbeError] = React.useState('');
   const [startingRuntime, setStartingRuntime] = React.useState(false);
+  const [installingRuntime, setInstallingRuntime] = React.useState(false);
   const [copiedCmd, setCopiedCmd] = React.useState(false);
 
   const [label, setLabel] = React.useState(() => nextSandboxLabel(existingLabels));
@@ -167,7 +169,41 @@ export default function ContainerEndpointSetup({
     );
   }, [probe, runtime]);
 
-  const busy = creating || startingRuntime;
+  const busy = creating || startingRuntime || installingRuntime;
+  const canInstallSelected = Boolean(
+    selectedEntry &&
+      !selectedEntry.installed &&
+      selectedEntry.canInstall &&
+      typeof window !== 'undefined' &&
+      typeof window.ember?.installContainerRuntime === 'function'
+  );
+
+  const handleInstallRuntime = async () => {
+    if (!selectedEntry || !window.ember?.installContainerRuntime || busy || probing) return;
+    setInstallingRuntime(true);
+    setErrorMessage('');
+    setStatusMessage(`Downloading ${selectedEntry.label} installer…`);
+    setProgressLogs([]);
+    try {
+      const res = await window.ember.installContainerRuntime(selectedEntry.runtime);
+      if (!mounted.current) return;
+      if (!res.ok) {
+        setErrorMessage(res.message);
+        setStatusMessage('');
+      } else {
+        setStatusMessage(res.message);
+      }
+    } catch {
+      if (mounted.current) {
+        setErrorMessage(
+          `Ember couldn’t download the ${selectedEntry.label} installer right now. Try again, or copy the command shown on screen.`
+        );
+        setStatusMessage('');
+      }
+    } finally {
+      if (mounted.current) setInstallingRuntime(false);
+    }
+  };
 
   const handleStartRuntime = async () => {
     if (!selectedEntry || !window.ember?.startContainerRuntime || busy || probing) return;
@@ -467,29 +503,22 @@ export default function ContainerEndpointSetup({
                 ? `${selectedEntry.label} needs to be running before Ember Bots can start your container.`
                 : 'A container runtime isn’t installed on this computer yet.'}
             </p>
-            {!selectedEntry?.installed && installCmd ? (
-              <div className="flex items-center gap-2 rounded-md border bg-background/80 px-3 py-2 font-mono text-xs">
-                <code className="min-w-0 flex-1 break-all">{installCmd}</code>
+            <div className="flex flex-wrap items-center gap-2">
+              {canInstallSelected && selectedEntry ? (
                 <Button
                   type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    void copyText(installCmd).then((ok) => {
-                      if (!ok || !mounted.current) return;
-                      setCopiedCmd(true);
-                      window.setTimeout(() => {
-                        if (mounted.current) setCopiedCmd(false);
-                      }, 1_800);
-                    });
-                  }}
+                  size="sm"
+                  disabled={probing || busy}
+                  onClick={() => void handleInstallRuntime()}
                 >
-                  {copiedCmd ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
-                  {copiedCmd ? 'Copied' : 'Copy'}
+                  {installingRuntime ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="size-3.5" aria-hidden="true" />
+                  )}
+                  {installingRuntime ? 'Downloading installer…' : `Install ${selectedEntry.label}`}
                 </Button>
-              </div>
-            ) : null}
-            <div>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
@@ -501,6 +530,33 @@ export default function ContainerEndpointSetup({
                 Check again
               </Button>
             </div>
+            {!selectedEntry?.installed && installCmd ? (
+              <div className="space-y-1">
+                {canInstallSelected ? (
+                  <p className="text-xs text-muted-foreground">Or install with Homebrew:</p>
+                ) : null}
+                <div className="flex items-center gap-2 rounded-md border bg-background/80 px-3 py-2 font-mono text-xs">
+                  <code className="min-w-0 flex-1 break-all">{installCmd}</code>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      void copyText(installCmd).then((ok) => {
+                        if (!ok || !mounted.current) return;
+                        setCopiedCmd(true);
+                        window.setTimeout(() => {
+                          if (mounted.current) setCopiedCmd(false);
+                        }, 1_800);
+                      });
+                    }}
+                  >
+                    {copiedCmd ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                    {copiedCmd ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 
@@ -631,6 +687,20 @@ export default function ContainerEndpointSetup({
                   )}
                   {startingRuntime ? 'Starting…' : `Start ${selectedEntry.label}`}
                 </Button>
+              ) : canInstallSelected ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={probing || busy}
+                  onClick={() => void handleInstallRuntime()}
+                >
+                  {installingRuntime ? (
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="size-3" aria-hidden="true" />
+                  )}
+                  {installingRuntime ? 'Downloading installer…' : `Install ${selectedEntry.label}`}
+                </Button>
               ) : null}
             </div>
             <p className="text-muted-foreground">{selectedEntry.detail}</p>
@@ -638,7 +708,9 @@ export default function ContainerEndpointSetup({
             {!selectedEntry.installed && installCmd ? (
               <div className="space-y-1 rounded bg-muted/50 p-2">
                 <p className="text-[11px] text-muted-foreground">
-                  Install the recommended lightweight runtime for this device, then choose Re-check runtimes:
+                  {canInstallSelected
+                    ? 'Or install with Homebrew, then choose Re-check runtimes:'
+                    : 'Install the recommended lightweight runtime for this device, then choose Re-check runtimes:'}
                 </p>
                 <div className="flex items-center gap-2 font-mono text-[11px]">
                   <code className="min-w-0 flex-1 break-all">{installCmd}</code>

@@ -114,6 +114,8 @@ const ember = {
     ipcRenderer.invoke('ember:containers:probe'),
   startContainerRuntime: (runtime: ContainerRuntimeKind): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke('ember:containers:start-runtime', runtime),
+  installContainerRuntime: (runtime: ContainerRuntimeKind): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('ember:containers:install-runtime', runtime),
   pickContainerFolder: (): Promise<string | null> =>
     ipcRenderer.invoke('ember:containers:pick-folder'),
   createContainerKiln: (request: CreateContainerRequest): Promise<CreateContainerResult> =>
