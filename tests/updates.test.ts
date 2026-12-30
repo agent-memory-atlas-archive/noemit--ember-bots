@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { hasUpdatePublisher, UpdateController, updateEligibility, type Updater, type UpdateSnapshot } from '../electron/updates';
+import { extractReleaseHighlights, hasUpdatePublisher, UpdateController, updateEligibility, type Updater, type UpdateSnapshot } from '../electron/updates';
 
 class MockUpdater extends EventEmitter implements Updater {
   autoDownload = true;
@@ -316,4 +316,36 @@ test('revoking consent mid-flight does not record a false check failure or publi
   expect(controller.snapshot()).toMatchObject({ phase: 'idle', lastCheckedAt: 1234, lastCheckResult: 'current' });
   expect(controller.snapshot().version).toBeUndefined();
   expect(states).toHaveLength(0);
+});
+
+test('extractReleaseHighlights parses standardized ### What\'s new bullets from Markdown and GitHub HTML', async () => {
+  const md = `
+### What's new
+- **One-click** Apple container installer on macOS.
+- Unified [Instances](https://example.com) view for managing computers and containers.
+
+### Checksums
+- Not a user highlight.
+`;
+  expect(extractReleaseHighlights(md)).toEqual([
+    'One-click Apple container installer on macOS.',
+    'Unified Instances view for managing computers and containers.',
+  ]);
+
+  const html = `<h3>What's new</h3><ul><li>Use host <code>Ollama</code> models inside containers.</li><li>Automatic update checks with highlights.</li></ul>`;
+  expect(extractReleaseHighlights(html)).toEqual([
+    'Use host Ollama models inside containers.',
+    'Automatic update checks with highlights.',
+  ]);
+
+  const { controller, updater } = setup();
+  updater.checkForUpdates = async () => ({
+    isUpdateAvailable: true,
+    updateInfo: { version: '1.31.0', releaseNotes: md },
+  });
+  await controller.action('check');
+  expect(controller.snapshot().highlights).toEqual([
+    'One-click Apple container installer on macOS.',
+    'Unified Instances view for managing computers and containers.',
+  ]);
 });

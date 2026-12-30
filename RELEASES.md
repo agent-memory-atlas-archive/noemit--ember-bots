@@ -57,6 +57,24 @@ preview, a keystore, a Gradle output directory or an unsigned APK.
   have no `latest.yml` and no packaged stable updater marker. Never disable signature verification or
   invent a publisher to advertise updates. ZIP, tar.gz and Tinder always update manually.
 
+## Release notes format
+
+Every GitHub Release body MUST include a standardized `### What's new` section with concise,
+user-facing Markdown bullet points (`- ...`). Ember’s in-app update popup parses this section
+(`extractReleaseHighlights` in `electron/updates.ts`) and displays up to 8 bullet points directly
+to users when a new version is detected:
+
+```markdown
+### What's new
+
+- One-click Apple container installer on macOS.
+- Unified Instances view for managing this computer, containers, and remote hosts.
+- Improved settings layout with grouped AI providers and inline sharing.
+```
+
+Keep each bullet plain text (no raw HTML, internal PR numbers, or stack/jargon) and under ~160
+characters so it reads cleanly in the update popup.
+
 ## Assembly and promotion
 
 Use clean output/staging directories. Do not use `--prepackaged` for release AppImages: it bypasses

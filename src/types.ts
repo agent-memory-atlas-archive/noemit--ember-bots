@@ -130,6 +130,7 @@ export type ContainerCredentialPassthrough = {
   providers?: boolean;
   gitIdentity?: boolean;
   ghToken?: boolean;
+  ollama?: boolean;
 };
 
 export type ContainerEndpointConfig = {
@@ -174,6 +175,7 @@ export type ContainerProbeResult = {
     providers: boolean;
     gitIdentity: boolean;
     ghToken: boolean;
+    ollama?: boolean;
   };
 };
 
@@ -1315,6 +1317,7 @@ export type UpdateSnapshot = {
   phase: 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
   currentVersion: string;
   version?: string;
+  highlights?: string[];
   progress?: number;
   message?: string;
   supported: boolean;

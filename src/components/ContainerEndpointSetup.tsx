@@ -75,6 +75,7 @@ export default function ContainerEndpointSetup({
   const [passProviders, setPassProviders] = React.useState(initialProbe ? initialProbe.availableCredentials.providers : false);
   const [passGitIdentity, setPassGitIdentity] = React.useState(initialProbe ? initialProbe.availableCredentials.gitIdentity : false);
   const [passGhToken, setPassGhToken] = React.useState(false);
+  const [passOllama, setPassOllama] = React.useState(initialProbe ? Boolean(initialProbe.availableCredentials.ollama) : false);
 
   const [creating, setCreating] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState('');
@@ -110,7 +111,7 @@ export default function ContainerEndpointSetup({
   const mounted = React.useRef(true);
   const probeSeq = React.useRef(0);
   const initializedCredentials = React.useRef(initialProbe !== null);
-  const touchedCredentials = React.useRef({ providers: false, gitIdentity: false, ghToken: false });
+  const touchedCredentials = React.useRef({ providers: false, gitIdentity: false, ghToken: false, ollama: false });
   const existingLabelsRef = React.useRef(existingLabels);
   existingLabelsRef.current = existingLabels;
 
@@ -135,10 +136,12 @@ export default function ContainerEndpointSetup({
         if (!touchedCredentials.current.providers) setPassProviders(result.availableCredentials.providers);
         if (!touchedCredentials.current.gitIdentity) setPassGitIdentity(result.availableCredentials.gitIdentity);
         if (!touchedCredentials.current.ghToken) setPassGhToken(false);
+        if (!touchedCredentials.current.ollama) setPassOllama(Boolean(result.availableCredentials.ollama));
       } else {
         if (!result.availableCredentials.providers) setPassProviders(false);
         if (!result.availableCredentials.gitIdentity) setPassGitIdentity(false);
         if (!result.availableCredentials.ghToken) setPassGhToken(false);
+        if (!result.availableCredentials.ollama) setPassOllama(false);
       }
     } catch {
       if (mounted.current && probeSeq.current === seq) {
@@ -278,6 +281,7 @@ export default function ContainerEndpointSetup({
           providers: passProviders && Boolean(probe?.availableCredentials.providers),
           gitIdentity: passGitIdentity && Boolean(probe?.availableCredentials.gitIdentity),
           ghToken: passGhToken && Boolean(probe?.availableCredentials.ghToken),
+          ollama: passOllama,
         },
       });
       if (!mounted.current) return;
@@ -362,6 +366,7 @@ export default function ContainerEndpointSetup({
           providers: true,
           gitIdentity: Boolean(probe?.availableCredentials.gitIdentity),
           ghToken: false,
+          ollama: Boolean(probe?.availableCredentials.ollama),
         },
       });
       if (!mounted.current) return;
@@ -942,6 +947,26 @@ export default function ContainerEndpointSetup({
                       {probe.availableCredentials.ghToken
                         ? '(off by default — lets the container push/read GitHub repos via gh)'
                         : '(gh CLI is not signed in on this computer)'}
+                    </span>
+                  </span>
+                </label>
+                <label className={cn('flex items-start gap-2', busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+                  <input
+                    type="checkbox"
+                    checked={passOllama}
+                    onChange={(event) => {
+                      touchedCredentials.current.ollama = true;
+                      setPassOllama(event.target.checked);
+                    }}
+                    disabled={busy}
+                    className="mt-0.5 accent-highlight"
+                  />
+                  <span>
+                    <span className="font-medium text-foreground">Use Ollama from this computer</span>{' '}
+                    <span className="text-muted-foreground">
+                      {probe.availableCredentials.ollama
+                        ? '(Ollama detected — configure OLLAMA_HOST=0.0.0.0 on your computer if the container cannot reach it)'
+                        : '(lets this container use local Ollama models running on this computer)'}
                     </span>
                   </span>
                 </label>

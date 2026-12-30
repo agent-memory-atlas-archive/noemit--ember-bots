@@ -7,6 +7,8 @@ export type UpdateSnapshot = {
   phase: 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
   currentVersion: string;
   version?: string;
+  /** Plain-text "What's new" highlights parsed from the GitHub release notes. */
+  highlights?: string[];
   progress?: number;
   message?: string;
   supported: boolean;
@@ -14,7 +16,7 @@ export type UpdateSnapshot = {
 export type UpdateAction = 'check' | 'download' | 'restart';
 export type Updater = Pick<EventEmitter, 'on' | 'removeListener'> & {
   autoDownload: boolean; autoInstallOnAppQuit: boolean; allowPrerelease: boolean; allowDowngrade: boolean;
-  channel: string | null; checkForUpdates(): Promise<{ isUpdateAvailable?: boolean; updateInfo: { version: string } } | null>;
+  channel: string | null; checkForUpdates(): Promise<{ isUpdateAvailable?: boolean; updateInfo: { version: string; releaseNotes?: string | Array<{ version?: string; note?: string | null }> | null } } | null>;
   requestHeaders?: OutgoingHttpHeaders | null;
   downloadUpdate(): Promise<string[]>;
 };
@@ -35,6 +37,75 @@ function newer(current: string, next: string): boolean {
   const a = current.split('.').map(Number), b = next.split('.').map(Number);
   for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return b[i] > a[i]; }
   return false;
+}
+
+const MAX_RELEASE_HIGHLIGHTS = 8;
+const MAX_HIGHLIGHT_LENGTH = 200;
+
+const cleanHighlightLine = (raw: string): string =>
+  raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_HIGHLIGHT_LENGTH);
+
+/**
+ * Extract concise plain-text "What's new" bullet points from GitHub / electron-updater release notes.
+ * Prefers a `### What's new` (or `## What's new`) section per `RELEASES.md`, falling back to top-level
+ * bullet items when no dedicated heading is present.
+ */
+export function extractReleaseHighlights(releaseNotes: unknown): string[] {
+  let raw = '';
+  if (typeof releaseNotes === 'string') {
+    raw = releaseNotes;
+  } else if (Array.isArray(releaseNotes)) {
+    raw = releaseNotes
+      .map((item) => (item && typeof item === 'object' && typeof (item as { note?: unknown }).note === 'string' ? (item as { note: string }).note : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!raw.trim()) return [];
+
+  // Normalize HTML release notes (returned by electron-updater's GitHub provider) into Markdown-like lines.
+  const normalized = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, '\n## $1\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n');
+
+  const lines = normalized.split('\n').map((line) => line.trim());
+  const whatsNewBullets: string[] = [];
+  const fallbackBullets: string[] = [];
+  let inWhatsNew = false;
+  let sawWhatsNew = false;
+
+  for (const line of lines) {
+    const headingMatch = /^#{1,6}\s+(.+)$/.exec(line);
+    if (headingMatch) {
+      const title = cleanHighlightLine(headingMatch[1]!).toLowerCase();
+      if (/^what['’]?s new\b/.test(title)) {
+        inWhatsNew = true;
+        sawWhatsNew = true;
+      } else {
+        inWhatsNew = false;
+      }
+      continue;
+    }
+    const bulletMatch = /^(?:[-*•])\s+(.+)$/.exec(line);
+    if (!bulletMatch) continue;
+    const cleaned = cleanHighlightLine(bulletMatch[1]!);
+    if (!cleaned) continue;
+    if (inWhatsNew) {
+      if (whatsNewBullets.length < MAX_RELEASE_HIGHLIGHTS) whatsNewBullets.push(cleaned);
+    } else if (fallbackBullets.length < MAX_RELEASE_HIGHLIGHTS) {
+      fallbackBullets.push(cleaned);
+    }
+  }
+
+  return sawWhatsNew && whatsNewBullets.length > 0 ? whatsNewBullets : fallbackBullets;
 }
 /** No host/provider diagnostics cross IPC: URLs and signing failures may contain private paths. */
 export class UpdateController {
@@ -102,8 +173,17 @@ export class UpdateController {
         const version = result?.updateInfo.version;
         const available = result?.isUpdateAvailable === true && version && newer(this.state.currentVersion, version);
         this.publish({ lastCheckedAt: Date.now(), lastCheckResult: available ? 'available' : 'current' });
-        if (result?.isUpdateAvailable === true && version && newer(this.state.currentVersion, version)) this.publish({ phase: 'available', version, message: `Ember ${version} is ready to download.` });
-        else if (!quiet) this.publish({ phase: 'idle', message: 'Ember is up to date with the stable GitHub release.' });
+        if (result?.isUpdateAvailable === true && version && newer(this.state.currentVersion, version)) {
+          const highlights = extractReleaseHighlights(result.updateInfo.releaseNotes);
+          this.publish({
+            phase: 'available',
+            version,
+            ...(highlights.length > 0 ? { highlights } : { highlights: undefined }),
+            message: `Ember ${version} is ready to download.`,
+          });
+        } else if (!quiet) {
+          this.publish({ phase: 'idle', highlights: undefined, message: 'Ember is up to date with the stable GitHub release.' });
+        }
       } else {
         this.publish({ phase: 'downloading', progress: 0, message: 'Ember is downloading and verifying the update…' });
         this.updater.on('download-progress', progress);

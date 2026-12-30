@@ -27,6 +27,16 @@ export default function DesktopUpdates({ placement = 'toolbar', children }: { pl
   const [confirm, setConfirm] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [checked, setChecked] = React.useState(false);
+  const announcedVersionRef = React.useRef<string | null>(null);
+
+  // Automatically pop up the update dialog once per newly discovered version.
+  React.useEffect(() => {
+    if (placement !== 'toolbar') return;
+    if (snapshot?.phase === 'available' && snapshot.version && announcedVersionRef.current !== snapshot.version) {
+      announcedVersionRef.current = snapshot.version;
+      setOpen(true);
+    }
+  }, [placement, snapshot?.phase, snapshot?.version]);
   const act = async (action: 'check' | 'download' | 'restart') => {
     if (pending || !window.ember.updateAction) return;
     setPending(true);
@@ -75,7 +85,19 @@ export default function DesktopUpdates({ placement = 'toolbar', children }: { pl
       {snapshot?.phase === 'checking' ? (
         <p role="status" className="text-xs text-muted-foreground">{updateCopy(snapshot)}</p>
       ) : snapshot?.phase === 'available' ? (
-        <p role="status" className="text-xs font-medium text-foreground">{updateCopy(snapshot)}</p>
+        <div className="space-y-2">
+          <p role="status" className="text-xs font-medium text-foreground">{updateCopy(snapshot)}</p>
+          {snapshot.highlights && snapshot.highlights.length > 0 ? (
+            <div className="space-y-1 rounded-md border bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">What’s new</p>
+              <ul className="list-disc space-y-1 pl-4 text-xs text-foreground">
+                {snapshot.highlights.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
       ) : snapshot?.phase === 'downloaded' ? (
         <p role="status" className="text-xs font-medium text-foreground">{updateCopy(snapshot)}</p>
       ) : snapshot?.phase === 'error' ? (
@@ -112,13 +134,29 @@ export default function DesktopUpdates({ placement = 'toolbar', children }: { pl
     <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) setConfirm(false); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{confirm ? 'Restart Ember and install?' : 'Ember updates'}</DialogTitle>
+          <DialogTitle>
+            {confirm
+              ? 'Restart Ember and install?'
+              : snapshot?.phase === 'available' && snapshot.version
+                ? `Ember ${snapshot.version} is available`
+                : 'Ember updates'}
+          </DialogTitle>
           <DialogDescription>{confirm
             ? 'Restarting Ember stops its bundled Kiln, including running chats and tasks. Wait for that work to finish before restarting. Standalone Kilns, including Tinder-managed Kilns, keep running. Ember will not send an abort command.'
             : snapshot ? updateCopy(snapshot) : reported === undefined ? 'Ember could not read its desktop update status. Restart Ember to try again, or open Releases to download the latest version manually.' : 'Ember is reading the desktop update status…'}</DialogDescription>
         </DialogHeader>
         {!confirm && snapshot && <div className="space-y-3 text-sm">
-          {snapshot.currentVersion && <p className="text-muted-foreground">Installed: Ember {snapshot.currentVersion}</p>}
+          {snapshot.highlights && snapshot.highlights.length > 0 ? (
+            <div className="space-y-1.5 rounded-md border bg-muted/20 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">What’s new</p>
+              <ul className="list-disc space-y-1 pl-4 text-xs text-foreground">
+                {snapshot.highlights.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {snapshot.currentVersion && <p className="text-xs text-muted-foreground">Installed: Ember {snapshot.currentVersion} · Automatic update checks can be turned off in Settings → Updates.</p>}
           {snapshot.phase === 'idle' && checked && snapshot.supported && <p role="status">Ember found no newer stable update.</p>}
           {snapshot.phase === 'downloading' && <div role="progressbar" aria-label="Ember update download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-2 overflow-hidden rounded bg-muted"><div className="h-full bg-highlight" style={{ width: progress === undefined ? '0%' : `${progress}%` }} /></div>}
         </div>}
@@ -127,6 +165,7 @@ export default function DesktopUpdates({ placement = 'toolbar', children }: { pl
             <Button variant="secondary" disabled={pending} onClick={() => { setConfirm(false); if (placement === 'settings') setOpen(false); }} autoFocus>Keep working</Button>
             <Button disabled={pending} onClick={() => { setConfirm(false); if (placement === 'settings') setOpen(false); void act('restart'); }}>Restart and install</Button>
           </> : <>
+            <Button variant="ghost" onClick={() => setOpen(false)}>Later</Button>
             <Button variant="secondary" onClick={() => void window.ember.openExternal(releases)}>Open Releases</Button>
             {snapshot?.supported && snapshot.phase !== 'disabled' && window.ember.updateAction && <>
               {snapshot.phase === 'available' ? <Button disabled={busy} onClick={() => void act('download')}>Download update</Button>

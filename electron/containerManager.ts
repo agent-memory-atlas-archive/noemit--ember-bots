@@ -516,16 +516,29 @@ export class ContainerManager {
     return isValidGhToken(token) ? token : null;
   }
 
+  private async hasHostOllama(): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl('http://127.0.0.1:11434/api/tags', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(1_000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async probe(): Promise<ContainerProbeResult> {
     const order = preferredRuntimesForHost(this.host);
     const recommendedRuntime = order[0]!;
-    const [runtimes, hasGhAuth] = await Promise.all([
+    const [runtimes, hasGhAuth, hasOllama] = await Promise.all([
       Promise.all(
         order.map((runtime, index) =>
           probeSingleRuntime(runtime, this.host, index === 0, this.runner)
         )
       ),
       this.hasHostGhAuth().catch(() => false),
+      this.hasHostOllama().catch(() => false),
     ]);
 
     const readyRuntime = runtimes.find((entry) => entry.running)?.runtime ?? null;
@@ -544,6 +557,7 @@ export class ContainerManager {
         providers: this.hasLocalProvidersAuth(),
         gitIdentity: Boolean(gitId.name || gitId.email),
         ghToken: hasGhAuth,
+        ollama: hasOllama,
       },
     };
   }
@@ -1142,6 +1156,7 @@ export class ContainerManager {
       providers: request.passthrough?.providers !== false,
       gitIdentity: request.passthrough?.gitIdentity !== false,
       ghToken: request.passthrough?.ghToken === true,
+      ollama: request.passthrough?.ollama === true,
     };
 
     let createdContainerName: string | undefined;
@@ -1217,6 +1232,7 @@ export class ContainerManager {
         lifetime,
         rootless: runtimeInfo.rootless === true,
         platform,
+        ollamaHost: passthrough.ollama === true,
       });
       const runRes = await this.runner(runSpec.file, runSpec.args, { timeoutMs: 60_000 });
       if (runRes.code !== 0) {
@@ -1422,6 +1438,7 @@ export class ContainerManager {
         lifetime: cfg.lifetime,
         rootless: runtimeStatus.rootless === true,
         platform,
+        ollamaHost: cfg.passthrough?.ollama === true,
       };
       const runSpec = runContainerCommand(runArgs);
       const runRes = await this.runner(runSpec.file, runSpec.args, { timeoutMs: 60_000 });

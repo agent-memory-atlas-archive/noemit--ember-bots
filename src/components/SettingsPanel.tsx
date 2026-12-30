@@ -695,16 +695,16 @@ export const UpdatesSection = ({
               </span>
             </div>
             <Toggle
-              pressed={settings.updateCheckConsent === 'allowed'}
+              pressed={settings.updateCheckConsent !== 'declined'}
               onPressedChange={enabled => onChange({ updateCheckConsent: enabled ? 'allowed' : 'declined' })}
               variant="outline"
               size="sm"
               aria-label="Daily update checks"
             >
-              {settings.updateCheckConsent === 'allowed' ? 'On' : 'Off'}
+              {settings.updateCheckConsent !== 'declined' ? 'On' : 'Off'}
             </Toggle>
           </div>
-          {settings.updateCheckConsent !== 'allowed' ? (
+          {settings.updateCheckConsent === 'declined' ? (
             <p className="text-xs text-muted-foreground">Automatic checks are off. You can check manually below.</p>
           ) : null}
         </DesktopUpdates>

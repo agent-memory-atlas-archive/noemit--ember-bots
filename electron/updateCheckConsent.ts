@@ -22,7 +22,8 @@ export class UpdateCheckPermission {
 
   constructor(private readonly readStored: () => UpdateCheckConsent | undefined) {}
 
-  allowed(): boolean { return !this.pending && this.readStored() === 'allowed'; }
+  /** Automatic update checks are on by default unless explicitly declined. */
+  allowed(): boolean { return !this.pending && this.readStored() !== 'declined'; }
 
   async save<T>(write: () => Promise<T>): Promise<T> {
     const choice = ++this.latestChoice;

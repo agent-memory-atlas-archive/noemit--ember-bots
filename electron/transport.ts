@@ -305,6 +305,7 @@ export type ContainerCredentialPassthrough = {
   providers?: boolean;
   gitIdentity?: boolean;
   ghToken?: boolean;
+  ollama?: boolean;
 };
 
 export type CreateContainerRequestInput = {
@@ -434,13 +435,14 @@ export const parseCreateContainerRequest = (
     providers: false,
     gitIdentity: false,
     ghToken: false,
+    ollama: false,
   };
   if (input.passthrough !== undefined) {
     if (!input.passthrough || typeof input.passthrough !== 'object' || Array.isArray(input.passthrough)) {
       return { ok: false, message: 'Invalid credential passthrough configuration.' };
     }
     const rawPass = input.passthrough as Record<string, unknown>;
-    for (const key of ['providers', 'gitIdentity', 'ghToken'] as const) {
+    for (const key of ['providers', 'gitIdentity', 'ghToken', 'ollama'] as const) {
       if (rawPass[key] !== undefined && typeof rawPass[key] !== 'boolean') {
         return { ok: false, message: 'Invalid credential passthrough option.' };
       }
@@ -449,6 +451,7 @@ export const parseCreateContainerRequest = (
       providers: rawPass.providers === true,
       gitIdentity: rawPass.gitIdentity === true,
       ghToken: rawPass.ghToken === true,
+      ollama: rawPass.ollama === true,
     };
   }
 

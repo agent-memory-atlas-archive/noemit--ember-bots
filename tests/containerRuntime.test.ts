@@ -11,6 +11,7 @@ import {
   defaultContainerRunner,
   ensureVolumeCommand,
   generateContainerfile,
+  hostOllamaUrlForRuntime,
   imageExistsCommand,
   inspectVolumeCommand,
   isValidContainerName,
@@ -485,5 +486,42 @@ describe('containerRuntime cross-platform best practices & command safety', () =
       if (prevPath === undefined) delete process.env.PATH;
       else process.env.PATH = prevPath;
     }
+  });
+
+  test('hostOllamaUrlForRuntime and ollamaHost pass OLLAMA_HOST (plus host-gateway on Linux Docker)', () => {
+    expect(hostOllamaUrlForRuntime('podman')).toBe('http://host.containers.internal:11434');
+    expect(hostOllamaUrlForRuntime('wsl-podman')).toBe('http://host.containers.internal:11434');
+    expect(hostOllamaUrlForRuntime('docker')).toBe('http://host.docker.internal:11434');
+    expect(hostOllamaUrlForRuntime('apple-container')).toBe('http://192.168.64.1:11434');
+
+    const linuxDocker = runContainerCommand({
+      runtime: 'docker',
+      hostPlatform: 'linux',
+      containerName: 'ember-kiln-ollama',
+      image: 'ember-kiln-developer:1.30.0',
+      hostPort: 44100,
+      dataVolume: 'ember-kiln-ollama-data',
+      workspaceVolume: 'ember-kiln-ollama-workspace',
+      cpus: 2,
+      memoryMb: 4096,
+      ollamaHost: true,
+    });
+    expect(linuxDocker.args).toContain('--add-host=host.docker.internal:host-gateway');
+    expect(linuxDocker.args).toContain('OLLAMA_HOST=http://host.docker.internal:11434');
+
+    const apple = runContainerCommand({
+      runtime: 'apple-container',
+      hostPlatform: 'darwin',
+      containerName: 'ember-kiln-mac-ollama',
+      image: 'ember-kiln-developer:1.30.0',
+      hostPort: 44101,
+      dataVolume: 'ember-kiln-mac-ollama-data',
+      workspaceVolume: 'ember-kiln-mac-ollama-workspace',
+      cpus: 2,
+      memoryMb: 4096,
+      ollamaHost: true,
+    });
+    expect(apple.args).toContain('OLLAMA_HOST=http://192.168.64.1:11434');
+    expect(apple.args).not.toContain('--add-host=host.docker.internal:host-gateway');
   });
 });

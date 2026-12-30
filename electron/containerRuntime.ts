@@ -45,6 +45,7 @@ export type ContainerProbeResult = {
     providers: boolean;
     gitIdentity: boolean;
     ghToken: boolean;
+    ollama?: boolean;
   };
 };
 
@@ -926,6 +927,12 @@ export const seedContainerVolumesCommand = (input: SeedContainerVolumesInput): E
   return wrapRuntimeExec(input.runtime, args);
 };
 
+export const hostOllamaUrlForRuntime = (runtime: ContainerRuntimeKind): string => {
+  if (runtime === 'podman' || runtime === 'wsl-podman') return 'http://host.containers.internal:11434';
+  if (runtime === 'apple-container') return 'http://192.168.64.1:11434';
+  return 'http://host.docker.internal:11434';
+};
+
 export type RunContainerArgsInput = {
   runtime: ContainerRuntimeKind;
   hostPlatform: NodeJS.Platform;
@@ -941,6 +948,7 @@ export type RunContainerArgsInput = {
   lifetime?: ContainerLifetime;
   rootless?: boolean;
   platform?: ContainerPlatform;
+  ollamaHost?: boolean;
 };
 
 export const runContainerCommand = (input: RunContainerArgsInput): ExecSpec => {
@@ -997,6 +1005,13 @@ export const runContainerCommand = (input: RunContainerArgsInput): ExecSpec => {
   }
 
   args.push('-v', `${input.dataVolume}:/var/lib/kiln`);
+
+  if (input.ollamaHost) {
+    if (input.runtime === 'docker' && input.hostPlatform === 'linux') {
+      args.push('--add-host=host.docker.internal:host-gateway');
+    }
+    args.push('-e', `OLLAMA_HOST=${hostOllamaUrlForRuntime(input.runtime)}`);
+  }
 
   if (input.workspaceHostPath) {
     const mode = input.workspaceReadOnly ? ':ro' : '';
