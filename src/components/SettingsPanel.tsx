@@ -205,7 +205,7 @@ export const InstanceDefaultsSettings = ({
   if (instances.length === 0) {
     return (
       <Alert>
-        <AlertDescription>No computers are connected yet. Open Computers to connect one.</AlertDescription>
+        <AlertDescription>No instances are connected yet. Open Instances to connect one.</AlertDescription>
       </Alert>
     );
   }
@@ -646,7 +646,7 @@ const ConversationsYoloDefault = ({
           onClick={onOpenMachines}
           className="self-start text-[11px] text-muted-foreground underline hover:text-foreground"
         >
-          Customize defaults in Computers →
+          Customize defaults in Instances →
         </button>
       ) : null}
     </div>
@@ -825,7 +825,7 @@ export default function SettingsPanel({
                   />
               <ModelExperienceSettings />
             </TabsContent>
-            <TabsContent value="computers" className="mt-0 flex flex-col gap-6">
+            <TabsContent value="instances" className="mt-0 flex flex-col gap-6">
               <section className="space-y-3 border-b border-border/60 pb-6" aria-label="Connections">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1029,7 +1029,7 @@ export default function SettingsPanel({
                   instances={instances}
                   instanceDefaults={settings.instanceDefaults}
                   onChange={onChange}
-                  onOpenMachines={() => onViewChange('computers')}
+                  onOpenMachines={() => onViewChange('instances')}
                 />
               </section>
               <section className="space-y-3 border-b border-border/60 pb-6" aria-label="Sessions">

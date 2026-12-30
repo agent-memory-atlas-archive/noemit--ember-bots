@@ -1,7 +1,7 @@
 import DesktopUpdates from './DesktopUpdates';
 import { scheduledBadgeTitle } from '../lib/scheduledView';
 import * as React from 'react';
-import { CalendarClock, ChevronDown, CircleArrowUp, MessagesSquare, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Settings } from 'lucide-react';
+import { CalendarClock, ChevronDown, CircleArrowUp, Home, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Server, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/shortcuts';
 import { readyInstanceCount } from '@/lib/instanceHealth';
@@ -42,6 +42,9 @@ type Props = {
 
   /** Back to the workspace (rail + columns); opens the most recent session if none is open. */
   onShowSessions: () => void;
+  /** The instances view: local computer, containers, and remote hosts. */
+  onShowInstances?: () => void;
+  instancesActive?: boolean;
   /** The scheduled view: runs newest-first and the plans that trigger them. */
   onShowScheduled?: () => void;
   scheduledActive?: boolean;
@@ -141,6 +144,8 @@ export default function InstanceBar({
   onOpenInstanceSettings,
   onOpenUpdateSettings,
   onShowSessions,
+  onShowInstances,
+  instancesActive = false,
   onShowScheduled,
   scheduledActive = false,
   unseenScheduledRuns = 0,
@@ -230,13 +235,23 @@ export default function InstanceBar({
         className="no-drag flex h-7 flex-none items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
       >
         <ViewTab
-          active={!scheduledActive}
+          active={!instancesActive && !scheduledActive}
           onClick={onShowSessions}
-          label="Sessions"
-          icon={<MessagesSquare className="size-3.5" aria-hidden="true" />}
-          ariaLabel="Sessions — the workspace and its columns"
-          title="The workspace: open sessions and their columns"
+          label="Home"
+          icon={<Home className="size-3.5" aria-hidden="true" />}
+          ariaLabel="Home — the workspace and its columns"
+          title="Home: open chats and their columns"
         />
+        {onShowInstances ? (
+          <ViewTab
+            active={instancesActive}
+            onClick={onShowInstances}
+            label="Instances"
+            icon={<Server className="size-3.5" aria-hidden="true" />}
+            ariaLabel="Instances — your computer, containers, and remote hosts"
+            title="Manage this computer, containers, and connected computers"
+          />
+        ) : null}
         {onShowScheduled ? (
           <ViewTab
             active={scheduledActive}

@@ -12,7 +12,7 @@ import { modelRefKey, type Instance, type ModelRef, type ModelOption, type PiEnd
  */
 
 /** The steps, in the order they are drawn when every one applies. */
-export type OnboardingStepId = 'welcome' | 'setup' | 'connection' | 'hosts' | 'providers' | 'model' | 'first-agent' | 'updates' | 'privacy';
+export type OnboardingStepId = 'welcome' | 'instances' | 'setup' | 'connection' | 'hosts' | 'providers' | 'model' | 'first-agent' | 'updates' | 'privacy';
 
 export type OnboardingSetupRole = 'container' | 'local' | 'remote';
 
@@ -30,6 +30,7 @@ export type OnboardingStep = {
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   { id: 'welcome', title: 'Welcome to Ember Bots', summary: 'Say hello to your bots' },
+  { id: 'instances', title: 'What is an instance?', summary: 'Where your bots run' },
   { id: 'setup', title: 'Setup choice', summary: 'How you’ll set up Ember Bots' },
   { id: 'connection', title: 'Connect to Ember Bots', summary: 'Use a computer or container where your bots run', blocking: true },
   { id: 'hosts', title: 'Your computers', summary: 'Name your sandbox and local setup' },
@@ -147,6 +148,7 @@ export type StepDone =
  */
 export const stepStates = (state: OnboardingState, problem?: string | null): Record<OnboardingStepId, StepDone> => ({
   welcome: { kind: 'done' },
+  instances: { kind: 'done' },
   setup: { kind: 'done' },
   connection: state.targetInstanceId ? { kind: 'done' } : problem ? { kind: 'failed', problem } : { kind: 'pending' },
   hosts: { kind: 'pending' },

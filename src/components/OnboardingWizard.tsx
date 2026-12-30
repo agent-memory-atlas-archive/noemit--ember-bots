@@ -2,7 +2,7 @@ import type { ProjectUsage } from '../lib/projectUsage';
 import * as React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
-import { ArrowRight, Check, CheckCircle2, ChevronDown, CircleAlert, Cpu, FolderOpen, KeyRound, Loader2, PlugZap, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, ChevronDown, CircleAlert, Cpu, FolderOpen, KeyRound, Loader2, PlugZap, RefreshCw, Server, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import OnboardingPrivacy from './OnboardingPrivacy';
 import OnboardingUpdates from './OnboardingUpdates';
@@ -62,6 +62,8 @@ const stepIcon = (id: OnboardingStepId) => {
   switch (id) {
     case 'welcome':
       return Sparkles;
+    case 'instances':
+      return Server;
     case 'setup':
       return PlugZap;
     case 'connection':
@@ -430,6 +432,12 @@ export default function OnboardingWizard({
               <div key={step.id} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7">
                 {step.id === 'welcome' ? (
                   <Welcome />
+                ) : null}
+
+                {step.id === 'instances' ? (
+                  <div className="mx-auto max-w-3xl">
+                    <InstancesOverview />
+                  </div>
                 ) : null}
 
                 {step.id === 'setup' ? (
@@ -827,6 +835,124 @@ const SETUP_ROLE_EXPLANATIONS: Record<
     body: 'Connect this app to an existing workstation, home server, or cloud machine over SSH or with a URL and token. Your files, credentials, and conversation history stay on that machine, and Ember can install Kiln over SSH automatically.',
   },
 };
+
+function InstancesOverview() {
+  return (
+    <div className="flex flex-col gap-5 py-4">
+      <div className="space-y-1.5">
+        <h3 className="text-2xl font-semibold">What is an instance?</h3>
+        <p className="text-sm text-muted-foreground">
+          An instance is any place your bots run. Each one keeps its own chats, files, and tools — and you can switch
+          between them anytime from <span className="font-medium text-foreground">Instances</span>.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-border/80 bg-muted/20 p-4 sm:p-6">
+        <svg
+          viewBox="0 0 640 240"
+          role="img"
+          aria-label="Diagram showing three kinds of instances: this computer, an isolated container inside this computer, and another computer on your network."
+          className="h-auto w-full text-foreground"
+        >
+          {/* This computer */}
+          <rect
+            x="24"
+            y="24"
+            width="280"
+            height="176"
+            rx="16"
+            className="fill-background stroke-border"
+            strokeWidth="2"
+          />
+          <text x="44" y="54" className="fill-foreground text-[14px] font-semibold">
+            This computer
+          </text>
+          <text x="44" y="73" className="fill-muted-foreground text-[11.5px]">
+            Direct local instance
+          </text>
+
+          {/* Container nested inside This computer */}
+          <rect
+            x="44"
+            y="92"
+            width="240"
+            height="88"
+            rx="12"
+            className="fill-highlight/10 stroke-highlight"
+            strokeWidth="2"
+            strokeDasharray="6 4"
+          />
+          <text x="64" y="124" className="fill-foreground text-[13.5px] font-semibold">
+            Container
+          </text>
+          <text x="64" y="144" className="fill-muted-foreground text-[11.5px]">
+            Isolated sandbox inside
+          </text>
+          <text x="64" y="160" className="fill-muted-foreground text-[11.5px]">
+            this computer
+          </text>
+
+          {/* Computer stand */}
+          <line x1="130" y1="200" x2="198" y2="200" className="stroke-border" strokeWidth="4" strokeLinecap="round" />
+          <line x1="112" y1="212" x2="216" y2="212" className="stroke-border" strokeWidth="3" strokeLinecap="round" />
+
+          {/* Network link */}
+          <line
+            x1="312"
+            y1="112"
+            x2="416"
+            y2="112"
+            className="stroke-muted-foreground"
+            strokeWidth="2"
+            strokeDasharray="4 5"
+          />
+          <circle cx="312" cy="112" r="4" className="fill-muted-foreground" />
+          <circle cx="416" cy="112" r="4" className="fill-muted-foreground" />
+          <text x="364" y="98" textAnchor="middle" className="fill-muted-foreground text-[11px] font-medium">
+            Network
+          </text>
+
+          {/* Another computer on the network */}
+          <rect
+            x="424"
+            y="48"
+            width="192"
+            height="128"
+            rx="16"
+            className="fill-background stroke-border"
+            strokeWidth="2"
+          />
+          <text x="444" y="84" className="fill-foreground text-[14px] font-semibold">
+            Another computer
+          </text>
+          <text x="444" y="106" className="fill-muted-foreground text-[11.5px]">
+            Workstation, server, or
+          </text>
+          <text x="444" y="122" className="fill-muted-foreground text-[11.5px]">
+            Mac on your network
+          </text>
+          <line x1="490" y1="176" x2="550" y2="176" className="stroke-border" strokeWidth="4" strokeLinecap="round" />
+          <line x1="474" y1="188" x2="566" y2="188" className="stroke-border" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+        <div className="rounded-lg border border-border/70 bg-background/60 p-3">
+          <p className="font-semibold text-foreground">This computer</p>
+          <p className="mt-1 text-muted-foreground">Bots work directly with folders and tools on your machine.</p>
+        </div>
+        <div className="rounded-lg border border-highlight/40 bg-highlight/5 p-3">
+          <p className="font-semibold text-foreground">Container</p>
+          <p className="mt-1 text-muted-foreground">A safe, isolated space inside your computer with its own tools.</p>
+        </div>
+        <div className="rounded-lg border border-border/70 bg-background/60 p-3">
+          <p className="font-semibold text-foreground">Another computer</p>
+          <p className="mt-1 text-muted-foreground">Connect to another machine over SSH or your private network.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function SetupChoice({
   setupRole,

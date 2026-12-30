@@ -60,7 +60,7 @@ describe('needsOnboarding', () => {
 describe('which steps to draw', () => {
   test('local setup skips connection when the included Kiln is ready', () => {
     const steps = stepsFor(world({ localReady: true }));
-    expect(steps.map((step) => step.id)).toEqual(['welcome', 'setup', 'providers', 'model', 'first-agent', 'privacy']);
+    expect(steps.map((step) => step.id)).toEqual(['welcome', 'instances', 'setup', 'providers', 'model', 'first-agent', 'privacy']);
   });
 
   test('a failed local keeps the connection step', () => {
@@ -71,8 +71,8 @@ describe('which steps to draw', () => {
   test('only supported desktop installs offer the optional updates step', () => {
     const remote = world({ remoteReady: true });
     expect(stepsFor(remote, false).some(step => step.id === 'updates')).toBe(false);
-    expect(stepsFor(remote, true, 'remote').map(step => step.id)).toEqual(['welcome', 'setup', 'connection', 'updates', 'privacy']);
-    expect(stepsFor(world({ localReady: true }), true).map(step => step.id)).toEqual(['welcome', 'setup', 'providers', 'model', 'first-agent', 'updates', 'privacy']);
+    expect(stepsFor(remote, true, 'remote').map(step => step.id)).toEqual(['welcome', 'instances', 'setup', 'connection', 'updates', 'privacy']);
+    expect(stepsFor(world({ localReady: true }), true).map(step => step.id)).toEqual(['welcome', 'instances', 'setup', 'providers', 'model', 'first-agent', 'updates', 'privacy']);
   });
 
   test('only the connection step blocks', () => {
@@ -82,7 +82,7 @@ describe('which steps to draw', () => {
   test('remote setup always asks which computer, never for a local token, provider or workspace', () => {
     for (const localReady of [false, true]) {
       expect(stepsFor(world({ localReady, remoteReady: true }), false, 'remote').map(step => step.id))
-        .toEqual(['welcome', 'setup', 'connection', 'privacy']);
+        .toEqual(['welcome', 'instances', 'setup', 'connection', 'privacy']);
     }
   });
 
@@ -90,6 +90,7 @@ describe('which steps to draw', () => {
     const steps = stepsFor(world({ localReady: true }), true, 'container');
     expect(steps.map((step) => step.id)).toEqual([
       'welcome',
+      'instances',
       'setup',
       'connection',
       'hosts',

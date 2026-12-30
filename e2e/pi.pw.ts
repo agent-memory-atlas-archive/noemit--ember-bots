@@ -16,7 +16,8 @@ test('the top bar has no Directory tab: names are registered, not browsed', asyn
   // there is nothing to go and look at.
   await expect(page.getByRole('group', { name: 'Views' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Bot directory/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Sessions — the workspace and its columns' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Home — the workspace and its columns' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Instances — your computer, containers, and remote hosts' })).toBeVisible();
 });
 
 test('the rail lists Hearth conversations and the top bar shows the instance', async ({ page }) => {

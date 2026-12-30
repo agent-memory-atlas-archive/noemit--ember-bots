@@ -128,14 +128,21 @@ describe('OnboardingWizard UX, Dialog containment, responsive layout & copy', ()
     expect(setupHtml.indexOf('Skip for now')).toBeLessThan(setupHtml.indexOf('data-testid="onboarding-next"'));
     expect(setupHtml).toContain('How do you want to set up Ember Bots?');
 
+    const instancesHtml = renderWizard({ startAtWelcome: true, initialStepOverride: 'instances' });
+    expect(instancesHtml).toContain('What is an instance?');
+    expect(instancesHtml).toContain('This computer');
+    expect(instancesHtml).toContain('Container');
+    expect(instancesHtml).toContain('Another computer');
+
     const providersHtml = renderWizard({ startAtWelcome: false, initialStepOverride: 'providers' });
     expect(providersHtml).toContain('aria-label="Setup steps"');
     expect(providersHtml).toContain('1. Welcome to Ember Bots');
-    expect(providersHtml).toContain('2. Setup choice');
-    expect(providersHtml).toContain('3. Choose an AI provider');
-    expect(providersHtml).toContain('4. Choose a default model');
-    expect(providersHtml).toContain('5. Pick a workspace');
-    expect(providersHtml).toContain('6. Yours to use');
+    expect(providersHtml).toContain('2. What is an instance?');
+    expect(providersHtml).toContain('3. Setup choice');
+    expect(providersHtml).toContain('4. Choose an AI provider');
+    expect(providersHtml).toContain('5. Choose a default model');
+    expect(providersHtml).toContain('6. Pick a workspace');
+    expect(providersHtml).toContain('7. Yours to use');
     // Side steps show titles only, without subtitles.
     expect(providersHtml).not.toContain('Say hello to your bots');
     expect(providersHtml).not.toContain('Sign in or add an API key');

@@ -182,6 +182,7 @@ type Options = {
   newSessionInstanceId: string | null;
   setNewSessionInstanceId: React.Dispatch<React.SetStateAction<string | null>>;
   setNewSessionDirectory: React.Dispatch<React.SetStateAction<string | null>>;
+  setInstancesOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setScheduledOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArchiveOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArchiveConfirmKey: React.Dispatch<React.SetStateAction<string | null>>;
@@ -331,6 +332,7 @@ export function useSendAndLifecycle({
   newSessionInstanceId,
   setNewSessionInstanceId,
   setNewSessionDirectory,
+  setInstancesOpen,
   setScheduledOpen,
   setArchiveOpen,
   setArchiveConfirmKey,
@@ -957,6 +959,7 @@ export function useSendAndLifecycle({
     setActiveSession(null);
     setNewSessionInstanceId(pending.options.instanceId);
     setNewSessionDirectory(pending.options.directory);
+    setInstancesOpen(false);
     setScheduledOpen(false);
     setDraftPendingId(id);
   };

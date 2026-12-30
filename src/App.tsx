@@ -2,7 +2,7 @@ import * as React from 'react';
 import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { AutoAcceptPolicy, ModelList, ScheduledTask } from './api';
-import { AppDialogs, AppRootOverlays, ScheduledView } from './app/AppDialogs';
+import { AppDialogs, AppRootOverlays, InstancesView, ScheduledView } from './app/AppDialogs';
 import { FeedbackBanner } from './app/FeedbackBanner';
 import { SessionColumn, type SessionColumnSharedProps } from './app/SessionColumn';
 import { useAnnotationNavigationGuard, useAnnotationsAndNotes } from './app/useAnnotationsAndNotes';
@@ -124,6 +124,8 @@ export default function App() {
   const [settingsView, setSettingsView] = React.useState<SettingsView>('providers');
   /** The host whose Providers screen is open, when it was opened from a session's model picker. */
   const [providerEndpointId, setProviderEndpointId] = React.useState<string | undefined>(undefined);
+  /** The Instances view: local computer, containers, and remote hosts. */
+  const [instancesOpen, setInstancesOpen] = React.useState(false);
   /** The Scheduled view: runs newest-first and recurring plans. */
   const [scheduledOpen, setScheduledOpen] = React.useState(false);
   const [archiveOpen, setArchiveOpen] = React.useState(false);
@@ -205,6 +207,7 @@ export default function App() {
     setNewSessionDirectory,
     setDraftPendingId,
     setDraftAppearance,
+    setInstancesOpen,
     setScheduledOpen,
     instances,
     instancesLoaded,
@@ -431,6 +434,7 @@ export default function App() {
     newSessionInstanceId,
     setNewSessionInstanceId,
     setNewSessionDirectory,
+    setInstancesOpen,
     setScheduledOpen,
     setArchiveOpen,
     setArchiveConfirmKey,
@@ -673,7 +677,7 @@ export default function App() {
       initialWorkspaceChosen.current = true;
       return;
     }
-    if (scheduledOpen || archiveOpen) return;
+    if (instancesOpen || scheduledOpen || archiveOpen) return;
     const latest = [...selectorSessions].sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
     if (latest) {
       initialWorkspaceChosen.current = true;
@@ -689,6 +693,7 @@ export default function App() {
     workspaceColumns.length,
     selectorSessions,
     newSessionInstanceId,
+    instancesOpen,
     scheduledOpen,
     archiveOpen,
     defaultEmptyHomeTarget,
@@ -938,7 +943,7 @@ export default function App() {
       <ImageViewerContext.Provider value={imageViewerApi}>
         <MotionConfig reducedMotion="user">
           <WorkspaceConnection
-            activeKey={!newSessionInstanceId && !scheduledOpen ? selectors.selectedKey : null}
+            activeKey={!newSessionInstanceId && !instancesOpen && !scheduledOpen ? selectors.selectedKey : null}
             color={blobColor(effectiveBlobStyle(settings.blobStyle), avatars.selectedIdentity)}
           >
             <TooltipProvider delayDuration={300}>
@@ -969,15 +974,24 @@ export default function App() {
                   }
                   onRefresh={() => void streams.refreshInstances()}
                   onShowSessions={workspace.showSessions}
+                  onShowInstances={() =>
+                    navigateWithAnnotations(() => {
+                      setMobileRailOpen(false);
+                      setScheduledOpen(false);
+                      setInstancesOpen(true);
+                    })
+                  }
+                  instancesActive={instancesOpen}
                   onShowScheduled={() =>
                     navigateWithAnnotations(() => {
                       setMobileRailOpen(false);
+                      setInstancesOpen(false);
                       setScheduledOpen(true);
                     })
                   }
                   scheduledActive={scheduledOpen}
                   unseenScheduledRuns={selectors.unseenScheduledRunsCount}
-                  hideNavigation={scheduledOpen}
+                  hideNavigation={instancesOpen || scheduledOpen}
                   onOpenSettings={() =>
                     navigateWithAnnotations(() => {
                       setMobileRailOpen(false);
@@ -990,7 +1004,7 @@ export default function App() {
                   onOpenInstanceSettings={() => {
                     setMobileRailOpen(false);
                     setProviderEndpointId(undefined);
-                    setSettingsView('computers');
+                    setSettingsView('instances');
                     setSettingsActivated(true);
                     setSettingsOpen(true);
                   }}
@@ -1017,7 +1031,7 @@ export default function App() {
                   onSettings={() => {
                     setMobileRailOpen(false);
                     setProviderEndpointId(undefined);
-                    setSettingsView('computers');
+                    setSettingsView('instances');
                     setSettingsActivated(true);
                     setSettingsOpen(true);
                   }}
@@ -1025,7 +1039,7 @@ export default function App() {
 
                 <div className="relative flex min-h-0 flex-1">
                   {/* The workspace keeps its rail available even when every column is closed. */}
-                  {mobileRailOpen && !scheduledOpen ? (
+                  {mobileRailOpen && !instancesOpen && !scheduledOpen ? (
                     <button
                       type="button"
                       className="absolute inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
@@ -1033,7 +1047,7 @@ export default function App() {
                       aria-label="Close sessions sidebar"
                     />
                   ) : null}
-                  {!scheduledOpen ? (
+                  {!instancesOpen && !scheduledOpen ? (
                     <LeftRail
                       onRenameSession={(session, title) => void lifecycle.renameByHuman(session, title)}
                       mode={settings.railMode}
@@ -1118,6 +1132,20 @@ export default function App() {
                             onChangeTaskModel={lifecycle.handleChangeScheduledTaskModel}
                             onRetryInstances={() => void streams.refreshInstances()}
                             retryingInstances={refreshing}
+                          />
+                        </React.Suspense>
+                      ) : instancesOpen ? (
+                        <React.Suspense fallback={null}>
+                          <InstancesView
+                            settings={settings}
+                            instances={instances}
+                            projectsByInstance={projectsByInstance}
+                            projectUsageByInstance={selectors.projectUsageByInstance}
+                            modelsByInstance={modelsByInstance}
+                            recentModelsByInstance={selectors.recentModelsByInstance}
+                            onChange={handleSettings}
+                            onRefreshInstances={() => void streams.refreshInstances()}
+                            onRefreshModels={(id, options) => streams.refreshModels(id, { upstream: true, ...options })}
                           />
                         </React.Suspense>
                       ) : newSessionInstanceId || workspace.columns.length === 0 ? (
