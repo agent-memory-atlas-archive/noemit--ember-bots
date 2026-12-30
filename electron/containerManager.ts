@@ -108,6 +108,8 @@ export type RemoveContainerMode = 'disconnect-only' | 'remove-container' | 'dele
 
 export type ContainerManagerOptions = {
   emberHome: string;
+  /** User home directory used to resolve the default `~/ember-workspace` bind mount; defaults to `os.homedir()`. */
+  homeDir?: string;
   appVersion: string;
   /** Optional local bundled Linux binary path (reused on Linux matching arch to skip download). */
   bundledLinuxBinaryPath?: string;
@@ -407,6 +409,8 @@ const waitForContainerHealth = async (
   return { ok: false };
 };
 
+export const DEFAULT_CONTAINER_WORKSPACE_DIRNAME = 'ember-workspace';
+
 const validateExistingWorkspaceDir = (workspaceHostPath: string): string | null => {
   if (!isValidWorkspaceHostPath(workspaceHostPath)) {
     return `Workspace folder path is not supported: ${workspaceHostPath}. Choose an absolute folder without colons or commas.`;
@@ -414,12 +418,33 @@ const validateExistingWorkspaceDir = (workspaceHostPath: string): string | null 
   try {
     const stat = fs.statSync(workspaceHostPath);
     if (!stat.isDirectory()) {
-      return `Workspace path is a file, not a folder: ${workspaceHostPath}. Choose a folder or use an isolated workspace.`;
+      return `Workspace path is a file, not a folder: ${workspaceHostPath}. Choose a folder or use the default ~/${DEFAULT_CONTAINER_WORKSPACE_DIRNAME} folder.`;
     }
   } catch {
-    return `Workspace folder does not exist: ${workspaceHostPath}. Choose an existing folder or use an isolated workspace.`;
+    return `Workspace folder does not exist: ${workspaceHostPath}. Choose an existing folder or use the default ~/${DEFAULT_CONTAINER_WORKSPACE_DIRNAME} folder.`;
   }
   return null;
+};
+
+const ensureDefaultWorkspaceDir = (workspaceHostPath: string): string | null => {
+  if (!isValidWorkspaceHostPath(workspaceHostPath)) {
+    return `Default workspace path is not supported: ${workspaceHostPath}. Choose a folder under Special Folder instead.`;
+  }
+  try {
+    const stat = fs.statSync(workspaceHostPath);
+    if (!stat.isDirectory()) {
+      return `Can’t use ${workspaceHostPath} as the default workspace because a file with that name already exists. Rename or move it, or choose a folder under Special Folder.`;
+    }
+    return null;
+  } catch {
+    // Directory does not exist yet — create it below.
+  }
+  try {
+    fs.mkdirSync(workspaceHostPath, { recursive: true });
+    return null;
+  } catch {
+    return `Ember couldn’t create the default workspace folder at ${workspaceHostPath}. Check folder permissions or choose a folder under Special Folder.`;
+  }
 };
 
 const isValidGhToken = (token: string): boolean =>
@@ -427,6 +452,7 @@ const isValidGhToken = (token: string): boolean =>
 
 export class ContainerManager {
   private readonly opts: ContainerManagerOptions;
+  private readonly homeDir: string;
   private readonly host: HostEnvironmentInfo;
   private readonly runner: ContainerCommandRunner;
   private readonly fetchImpl: typeof fetch;
@@ -436,6 +462,7 @@ export class ContainerManager {
 
   constructor(opts: ContainerManagerOptions) {
     this.opts = opts;
+    this.homeDir = opts.homeDir ?? os.homedir();
     this.host = opts.host ?? detectHostEnvironment();
     this.runner = opts.runner ?? defaultContainerRunner;
     this.fetchImpl = opts.fetchImpl ?? fetch;
@@ -446,6 +473,10 @@ export class ContainerManager {
 
   private containersRoot(): string {
     return path.join(this.opts.emberHome, 'containers');
+  }
+
+  private defaultWorkspaceDir(): string {
+    return path.join(this.homeDir, DEFAULT_CONTAINER_WORKSPACE_DIRNAME);
   }
 
   private binaryCacheDir(): string {
@@ -1083,13 +1114,23 @@ export class ContainerManager {
       };
     }
 
-    const workspaceHostPath = request.workspaceHostPath?.trim() || undefined;
-    if (workspaceHostPath) {
-      const workspaceError = validateExistingWorkspaceDir(workspaceHostPath);
+    const requestedWorkspaceHostPath = request.workspaceHostPath?.trim() || undefined;
+    let workspaceHostPath: string;
+    if (requestedWorkspaceHostPath) {
+      const workspaceError = validateExistingWorkspaceDir(requestedWorkspaceHostPath);
       if (workspaceError) {
         return { ok: false, message: workspaceError };
       }
+      workspaceHostPath = requestedWorkspaceHostPath;
+    } else {
+      const defaultWorkspacePath = this.defaultWorkspaceDir();
+      const defaultWorkspaceError = ensureDefaultWorkspaceDir(defaultWorkspacePath);
+      if (defaultWorkspaceError) {
+        return { ok: false, message: defaultWorkspaceError };
+      }
+      workspaceHostPath = defaultWorkspacePath;
     }
+    const workspaceReadOnly = Boolean(requestedWorkspaceHostPath && request.workspaceReadOnly === true);
 
     const preset: ContainerPreset = request.preset === 'minimal' ? 'minimal' : 'developer';
     const lifetime: ContainerLifetime = request.lifetime === 'ember' ? 'ember' : 'persistent';
@@ -1105,7 +1146,6 @@ export class ContainerManager {
 
     let createdContainerName: string | undefined;
     let createdDataVolume: string | undefined;
-    let createdWorkspaceVolume: string | undefined;
 
     try {
       // 1. Build/ensure image first (can take minutes) before allocating port or creating volumes.
@@ -1121,8 +1161,8 @@ export class ContainerManager {
       const hostPort = await this.allocateUnusedPort(existingEndpoints);
       const token = generateToken();
 
-      // 4. Create named volumes (checking exit codes for both).
-      onProgress?.({ step: `Creating isolated storage volumes (${containerName})…`, kind: 'step' });
+      // 4. Create named data volume (workspace is bind-mounted from the host folder).
+      onProgress?.({ step: `Creating isolated storage volume (${containerName})…`, kind: 'step' });
       const volSpec = ensureVolumeCommand(chosenRuntime, dataVolume);
       const volRes = await this.runner(volSpec.file, volSpec.args, { timeoutMs: 20_000 });
       if (volRes.code !== 0) {
@@ -1130,18 +1170,7 @@ export class ContainerManager {
       }
       createdDataVolume = dataVolume;
 
-      if (!workspaceHostPath) {
-        const wsSpec = ensureVolumeCommand(chosenRuntime, workspaceVolume);
-        const wsRes = await this.runner(wsSpec.file, wsSpec.args, { timeoutMs: 20_000 });
-        if (wsRes.code !== 0) {
-          throw new Error(
-            `Could not create workspace volume ${workspaceVolume} in ${runtimeLabel(chosenRuntime)}.`
-          );
-        }
-        createdWorkspaceVolume = workspaceVolume;
-      }
-
-      // 5. Seed volumes over stdin (zero plaintext secrets on host disk + fixes volume ownership).
+      // 5. Seed data volume over stdin (zero plaintext secrets on host disk + fixes volume ownership).
       const hostProviderCount = passthrough.providers ? this.readHostCredentialMap().size : 0;
       onProgress?.({
         step:
@@ -1156,7 +1185,7 @@ export class ContainerManager {
         hostPlatform: this.host.platform,
         image: imageTag,
         dataVolume,
-        workspaceVolume: workspaceHostPath ? undefined : workspaceVolume,
+        workspaceVolume: undefined,
         rootless: runtimeInfo.rootless === true,
         platform,
       });
@@ -1181,7 +1210,7 @@ export class ContainerManager {
         hostPort,
         dataVolume,
         workspaceHostPath,
-        workspaceReadOnly: request.workspaceReadOnly === true,
+        workspaceReadOnly,
         workspaceVolume,
         cpus,
         memoryMb,
@@ -1222,9 +1251,8 @@ export class ContainerManager {
         preset,
         hostPort,
         dataVolume,
-        ...(workspaceHostPath
-          ? { workspaceHostPath, ...(request.workspaceReadOnly ? { workspaceReadOnly: true } : {}) }
-          : { workspaceVolume }),
+        workspaceHostPath,
+        ...(workspaceReadOnly ? { workspaceReadOnly: true } : {}),
         cpus,
         memoryMb,
         lifetime,
@@ -1256,10 +1284,6 @@ export class ContainerManager {
       if (createdDataVolume) {
         const volRm = removeVolumeCommand(chosenRuntime, createdDataVolume);
         await this.runner(volRm.file, volRm.args, { timeoutMs: 15_000 }).catch(() => {});
-      }
-      if (createdWorkspaceVolume) {
-        const wsRm = removeVolumeCommand(chosenRuntime, createdWorkspaceVolume);
-        await this.runner(wsRm.file, wsRm.args, { timeoutMs: 15_000 }).catch(() => {});
       }
       return {
         ok: false,

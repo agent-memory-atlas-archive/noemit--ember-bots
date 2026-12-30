@@ -2963,7 +2963,9 @@ export const bridge: EmberBridge = {
     }
     const containerName = nextUniqueMockContainerName(label);
     const hostPort = allocateMockContainerPort();
-    const workspaceHostPath = request.workspaceHostPath?.trim() || undefined;
+    const requestedWorkspaceHostPath = request.workspaceHostPath?.trim() || undefined;
+    const workspaceHostPath = requestedWorkspaceHostPath ?? '~/ember-workspace';
+    const workspaceReadOnly = Boolean(requestedWorkspaceHostPath && request.workspaceReadOnly);
     const passthrough = {
       providers: request.passthrough?.providers === true,
       gitIdentity: request.passthrough?.gitIdentity === true,
@@ -2985,9 +2987,8 @@ export const bridge: EmberBridge = {
         preset: request.preset ?? 'developer',
         hostPort,
         dataVolume: `${containerName}-data`,
-        ...(workspaceHostPath
-          ? { workspaceHostPath, ...(request.workspaceReadOnly ? { workspaceReadOnly: true } : {}) }
-          : { workspaceVolume: `${containerName}-workspace` }),
+        workspaceHostPath,
+        ...(workspaceReadOnly ? { workspaceReadOnly: true } : {}),
         cpus: request.cpus ?? 2,
         memoryMb: request.memoryMb ?? 2048,
         lifetime: request.lifetime ?? 'persistent',

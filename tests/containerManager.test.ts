@@ -180,9 +180,13 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
       return new Response('not found', { status: 404 });
     }) as unknown as typeof fetch;
 
+    const userHome = mkTmpDir('ember-user-home-');
+    const expectedDefaultWorkspace = path.join(userHome, 'ember-workspace');
+
     let portSeq = 45123;
     const manager = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: userHome,
       appVersion: '1.27.0',
       host: { platform: 'linux', arch: 'x64' },
       runner,
@@ -212,6 +216,9 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     if (!created.ok) return;
     expect(created.endpoint.url).toBe('http://127.0.0.1:45123');
     expect(created.endpoint.container?.containerName).toBe('ember-kiln-research-box');
+    expect(created.endpoint.container?.workspaceHostPath).toBe(expectedDefaultWorkspace);
+    expect(created.endpoint.container?.workspaceVolume).toBeUndefined();
+    expect(fs.statSync(expectedDefaultWorkspace).isDirectory()).toBe(true);
     expect(created.seededCredentials).toEqual(['AI provider logins', 'GitHub CLI login']);
     expect(created.message).toMatch(
       /Ember Bots found \d+ AI providers? and your GitHub CLI login, and copied them to your container to help you get set up faster\./
@@ -229,9 +236,10 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     // Zero host seed files or directories were written!
     expect(fs.existsSync(path.join(tmpHome, 'containers'))).toBe(false);
 
-    // Long-lived container does NOT mount /run/ember-seed.
+    // Long-lived container does NOT mount /run/ember-seed, and bind-mounts ~/ember-workspace at /workspace.
     const runCmd = commands.find((c) => c.file === 'podman' && c.args.includes('--name'));
     expect(runCmd?.args.some((a) => a.includes('/run/ember-seed'))).toBe(false);
+    expect(runCmd?.args).toContain(`${expectedDefaultWorkspace}:/workspace`);
 
     // 2. Collision with existing container/volume produces a unique suffixed name.
     const second = await manager.create(
@@ -270,7 +278,8 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     const removedAll = await manager.remove(created.endpoint, 'delete-all');
     expect(removedAll.ok).toBe(true);
     expect(createdVolumes.has(created.endpoint.container!.dataVolume)).toBe(false);
-    expect(createdVolumes.has(created.endpoint.container!.workspaceVolume!)).toBe(false);
+    // Deleting the container must never delete the user's ~/ember-workspace host folder.
+    expect(fs.existsSync(expectedDefaultWorkspace)).toBe(true);
   });
 
   test('arm64 host falls back to tinder-linux-x64 with --platform linux/amd64 when arm64 asset is absent', async () => {
@@ -300,6 +309,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
 
     const manager = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       host: { platform: 'darwin', arch: 'arm64', darwinMajor: 25 },
       runner,
@@ -352,6 +362,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
 
     const manager = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       host: { platform: 'linux', arch: 'x64' },
       runner,
@@ -384,6 +395,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     // 1. Regular file workspace path rejected.
     const fileMgr = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       host: { platform: 'linux', arch: 'x64' },
       runner: okRunner,
@@ -393,9 +405,29 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     expect(fileRes.ok).toBe(false);
     if (!fileRes.ok) expect(fileRes.message).toContain('file, not a folder');
 
+    // 1b. Default ~/ember-workspace blocked by an existing regular file gives actionable guidance.
+    const blockedHome = mkTmpDir('ember-blocked-home-');
+    const blockingFile = path.join(blockedHome, 'ember-workspace');
+    fs.writeFileSync(blockingFile, 'occupied');
+    const blockedMgr = new ContainerManager({
+      emberHome: tmpHome,
+      homeDir: blockedHome,
+      appVersion: '1.27.0',
+      host: { platform: 'linux', arch: 'x64' },
+      runner: okRunner,
+      fetchImpl: (async () => new Response('not found', { status: 404 })) as unknown as typeof fetch,
+    });
+    const blockedRes = await blockedMgr.create({ label: 'Blocked Default' }, []);
+    expect(blockedRes.ok).toBe(false);
+    if (!blockedRes.ok) {
+      expect(blockedRes.message).toContain(blockingFile);
+      expect(blockedRes.message).toContain('Special Folder');
+    }
+
     // 2. Non-HTTPS non-loopback releaseBaseUrl rejected.
     const httpMgr = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       releaseBaseUrl: 'http://example.com/releases',
       host: { platform: 'linux', arch: 'x64' },
@@ -409,6 +441,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     // 3. SHA-256 mismatch refused.
     const badShaMgr = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       host: { platform: 'linux', arch: 'x64' },
       runner: okRunner,
@@ -424,6 +457,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     // 4. Oversized binary rejected via Content-Length.
     const hugeMgr = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       host: { platform: 'linux', arch: 'x64' },
       runner: okRunner,
@@ -465,6 +499,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
 
     const manager = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       bundledLinuxBinaryPath: bundled,
       bundledLinuxBinaryArch: 'x64',
@@ -476,12 +511,13 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
       healthPollIntervalMs: 10,
     });
 
-    // 1. Health check timeout rolls back the created container AND both volumes!
+    // 1. Health check timeout rolls back the created container AND data volume, without creating a workspace volume or deleting ~/ember-workspace.
     const failedCreate = await manager.create({ label: 'Crashy' }, []);
     expect(failedCreate.ok).toBe(false);
     expect(commands.some((c) => c.file === 'podman' && c.args[0] === 'rm' && c.args.includes('ember-kiln-crashy'))).toBe(true);
     expect(commands.some((c) => c.file === 'podman' && c.args[0] === 'volume' && c.args[1] === 'rm' && c.args[2] === 'ember-kiln-crashy-data')).toBe(true);
-    expect(commands.some((c) => c.file === 'podman' && c.args[0] === 'volume' && c.args[1] === 'rm' && c.args[2] === 'ember-kiln-crashy-workspace')).toBe(true);
+    expect(commands.some((c) => c.file === 'podman' && c.args[0] === 'volume' && c.args[1] === 'create' && c.args[2] === 'ember-kiln-crashy-workspace')).toBe(false);
+    expect(fs.existsSync(path.join(tmpHome, 'ember-workspace'))).toBe(true);
 
     const endpoint: PiEndpoint = {
       id: 'pi:ember-kiln-crashy',
@@ -600,6 +636,7 @@ describe('ContainerManager lifecycle, security & credential seeding', () => {
     let healthy = true;
     const manager = new ContainerManager({
       emberHome: tmpHome,
+      homeDir: tmpHome,
       appVersion: '1.27.0',
       bundledLinuxBinaryPath: bundled,
       bundledLinuxBinaryArch: 'arm64',

@@ -253,7 +253,7 @@ export default function ContainerEndpointSetup({
       return;
     }
     if (workspaceMode === 'folder' && !workspaceHostPath.trim()) {
-      setErrorMessage('Choose a folder for your container, or switch to Empty workspace.');
+      setErrorMessage('Choose a folder for your container, or switch to Default workspace.');
       return;
     }
 
@@ -302,7 +302,7 @@ export default function ContainerEndpointSetup({
   const handleQuickStart = async () => {
     if (!window.ember?.createContainerKiln || busy || probing || !selectedEntry) return;
     if (workspaceMode === 'folder' && !workspaceHostPath.trim()) {
-      setErrorMessage('Choose or enter a folder on this computer, or switch to Empty workspace.');
+      setErrorMessage('Choose or enter a folder on this computer, or switch to Default workspace.');
       return;
     }
     setCreating(true);
@@ -422,9 +422,9 @@ export default function ContainerEndpointSetup({
                     workspaceMode === 'isolated' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
                   )}
                 >
-                  <span className="text-sm font-medium text-foreground">Empty workspace</span>
+                  <span className="text-sm font-medium text-foreground">Default workspace</span>
                   <span className="mt-0.5 text-xs text-muted-foreground">
-                    Your bot can create files in the workspace, but you start from zero.
+                    Uses <code className="font-mono">~/ember-workspace</code> on your computer, shared with the container.
                   </span>
                 </button>
                 <button
@@ -810,9 +810,9 @@ export default function ContainerEndpointSetup({
                     workspaceMode === 'isolated' ? 'border-highlight bg-highlight/5' : 'bg-background hover:bg-muted/40'
                   )}
                 >
-                  <span className="font-medium text-foreground">Empty workspace</span>
+                  <span className="font-medium text-foreground">Default workspace</span>
                   <span className="mt-0.5 text-[11px] text-muted-foreground">
-                    Your bot can create files in the workspace, but you start from zero.
+                    Uses <code className="font-mono">~/ember-workspace</code> on your computer, shared with the container.
                   </span>
                 </button>
                 <button

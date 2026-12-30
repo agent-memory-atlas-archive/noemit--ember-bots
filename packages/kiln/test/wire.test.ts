@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createProvider, type Models, type Provider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -923,9 +923,15 @@ describe("hearth wire", () => {
     expect((await api(`/directories?path=${encodeURIComponent("/etc")}`)).status).toBe(400);
     expect((await fetch(`${stack.server.url}/directories?scope=computer`)).status).toBe(401);
     // The authenticated human can explicitly browse outside the suggested workspace.
-    const computer = await body(await api(`/directories?scope=computer&path=${encodeURIComponent(dirname(home))}`));
-    expect(computer.path).toBe(dirname(home));
-    expect(computer.directories.some((entry: any) => entry.path === home)).toBe(true);
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "hearth-wire-outside-")));
+    try {
+      await mkdir(join(outside, "sibling-project"), { recursive: true });
+      const computer = await body(await api(`/directories?scope=computer&path=${encodeURIComponent(outside)}`));
+      expect(computer.path).toBe(outside);
+      expect(computer.directories.some((entry: any) => entry.path === join(outside, "sibling-project"))).toBe(true);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
     const empty = await body(await api(`/directories?scope=computer&path=${encodeURIComponent(join(home, "project-a"))}`));
     expect(empty.directories).toEqual([]);
     expect((await api(`/directories?scope=computer&path=${encodeURIComponent(join(home, "missing"))}`)).status).toBe(400);
