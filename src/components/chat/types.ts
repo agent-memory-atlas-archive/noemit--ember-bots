@@ -151,6 +151,7 @@ export type ChatViewProps = {
   onActivate?: () => void;
   onBeforeNavigate?: (request: AnnotationGuard | null) => void;
   active?: boolean;
+  isScheduled?: boolean;
   crew?: Session[];
   threadRows?: ThreadRow[];
   threadTargets?: Session[];

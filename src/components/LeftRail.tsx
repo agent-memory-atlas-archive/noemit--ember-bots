@@ -12,6 +12,7 @@ import * as React from 'react';
 import { AnimatePresence, LayoutGroup } from 'motion/react';
 import {
   Box,
+  CalendarClock,
   ChevronDown,
   Pencil,
   Plus,
@@ -592,13 +593,17 @@ export default function LeftRail({
               key === selectedKey ? 'bg-muted' : 'hover:bg-muted/60'
             )}
           >
-            <Blob
-              style={blobStyle}
-              seed={key}
-              identity={avatarIdentities[key]}
-              size={miniAvatarSize}
-              mood={moods[key] ?? 'unknown'}
-            />
+            {scheduledTaskBySession[key] ? (
+              <CalendarClock className="size-5 text-muted-foreground" aria-hidden="true" />
+            ) : (
+              <Blob
+                style={blobStyle}
+                seed={key}
+                identity={avatarIdentities[key]}
+                size={miniAvatarSize}
+                mood={moods[key] ?? 'unknown'}
+              />
+            )}
             <ProcessIndicator session={session} overlay />
             {hasDraft(key) ? <Pencil aria-label="Unsent draft" className="absolute right-0 top-0 size-3 text-muted-foreground" /> : null}
             <InstanceMarker color={instanceMarkerColor(session.instanceId, instanceDefaults[session.instanceId])} className="bottom-0.5" />
@@ -832,6 +837,7 @@ export default function LeftRail({
               className="group/dock absolute inset-x-0 translate-y-1/2 rounded-md focus-visible:outline-2 focus-visible:outline-ring" style={{ bottom: dockCentre }}>
               <motion.div key={selectedKey} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .35 }}>
                 <ComposerIdentity docked compact={mode === 'mini'} name={selectedSession.title?.trim() || selectedSession.id}
+                  showAvatar={!scheduledTaskBySession[sessionKey(selectedSession)]}
                   seed={sessionKey(selectedSession)} identity={avatarIdentities[sessionKey(selectedSession)]}
                   topMeta={topMetaFor(selectedSession)}
                   markerColor={instanceMarkerColor(selectedSession.instanceId, instanceDefaults[selectedSession.instanceId])}

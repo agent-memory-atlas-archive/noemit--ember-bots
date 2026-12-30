@@ -256,6 +256,7 @@ export function SessionColumn({
         session={session}
         instance={instance}
         active={modal || columnKey === featuredKey}
+        isScheduled={Boolean(settings.scheduledSessionBindings[columnKey])}
         instanceMarkerColor={instanceMarkerColor(ref.instanceId, settings.instanceDefaults[ref.instanceId])}
         newSessionInstanceId={null}
         newSessionPrefill={null}

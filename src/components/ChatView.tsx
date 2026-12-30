@@ -234,6 +234,7 @@ function ChatView({
   onPromote,
   onRename,
   active = true,
+  isScheduled = false,
   crew = EMPTY_SESSIONS,
   threadRows = EMPTY_THREAD_ROWS,
   workerState,
@@ -839,7 +840,9 @@ function ChatView({
   );
   // A thread can be inspected and replied to without acquiring a bot avatar. The promotion
   // callback also covers summaries whose role is known by their leader rather than `kind`.
-  const showSessionAvatar = !session || Boolean(session.promotedTo) || (session.kind !== 'worker' && !onPromote);
+  // Scheduled task runs also omit the blob avatar.
+  const showSessionAvatar =
+    !isScheduled && (!session || Boolean(session.promotedTo) || (session.kind !== 'worker' && !onPromote));
   const sessionFolder = session?.directory
     ? normalizeDirectory(session.directory).split(/[\\/]/).filter(Boolean).pop() ?? ''
     : '';

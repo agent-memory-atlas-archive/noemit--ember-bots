@@ -245,8 +245,19 @@ const SessionRow = React.memo(function SessionRow({
                 data-visible-column={visibleColumn ? 'true' : undefined}
               >
                 {/* Project/task/session identity is resolved once in App so every surface stays aligned,
-                    including across instances that reuse session ids. */}
-                <Blob style={blobStyle} seed={key} identity={identity} size={avatarSize} mood={mood} />
+                    including across instances that reuse session ids. Scheduled task runs omit the blob. */}
+                {scheduledTask ? (
+                  <span
+                    data-scheduled-icon=""
+                    aria-hidden="true"
+                    style={{ width: avatarSize, height: avatarSize }}
+                    className="grid place-items-center rounded-lg bg-muted/70 text-muted-foreground"
+                  >
+                    <CalendarClock className="size-4" />
+                  </span>
+                ) : (
+                  <Blob style={blobStyle} seed={key} identity={identity} size={avatarSize} mood={mood} />
+                )}
                 <ProcessIndicator session={session} overlay />
                 {visibleColumn ? (
                   <span
